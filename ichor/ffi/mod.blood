@@ -1,0 +1,138 @@
+// Thin FFI bridge to platform/ichor_platform.c (SDL3 + libm + clock + PPM).
+// No engine logic lives here or in C.
+
+bridge "C" IchorPlatform {
+    fn bb_sinf(x: f32) -> f32;
+    fn bb_cosf(x: f32) -> f32;
+    fn bb_tanf(x: f32) -> f32;
+    fn bb_asinf(x: f32) -> f32;
+    fn bb_acosf(x: f32) -> f32;
+    fn bb_atan2f(y: f32, x: f32) -> f32;
+    fn bb_sqrtf(x: f32) -> f32;
+    fn bb_powf(x: f32, y: f32) -> f32;
+    fn bb_floorf(x: f32) -> f32;
+    fn bb_ceilf(x: f32) -> f32;
+    fn bb_fabsf(x: f32) -> f32;
+    fn bb_fmodf(x: f32, y: f32) -> f32;
+
+    fn bb_time_ns() -> u64;
+    fn bb_sleep_ms(ms: u32);
+
+    fn bb_alloc_bytes(count: u64) -> *mut u8;
+    fn bb_free_bytes(ptr: *mut u8);
+    fn bb_write_u32(base: *mut u8, index: u64, value: u32);
+    fn bb_read_u32(base: *const u8, index: u64) -> u32;
+    fn bb_clear_u32(base: *mut u8, count: u64, value: u32);
+    fn bb_write_f32(base: *mut u8, index: u64, value: f32);
+    fn bb_read_f32(base: *const u8, index: u64) -> f32;
+    fn bb_clear_f32(base: *mut u8, count: u64, value: f32);
+    fn bb_fill_span_u32(base: *mut u8, start: u64, count: u64, value: u32);
+
+    fn bb_write_file(path: *const u8, data: *const u8, len: u64) -> i32;
+    fn bb_read_file(path: *const u8, out_buf: *mut u8, max_len: u64) -> i32;
+    fn bb_write_ppm(path: *const u8, pixels: *const u8, width: i32, height: i32) -> i32;
+
+    fn bb_window_init(title: *const u8, width: i32, height: i32, scale: i32) -> i32;
+    fn bb_window_poll() -> i32;
+    fn bb_window_present(pixels: *const u8, width: i32, height: i32);
+    fn bb_window_shutdown();
+    fn bb_key_down(key_id: i32) -> i32;
+    fn bb_mouse_x() -> f32;
+    fn bb_mouse_y() -> f32;
+    fn bb_mouse_buttons() -> u32;
+
+    fn bb_audio_init() -> i32;
+    fn bb_audio_tone(freq_hz: f32, duration_ms: i32, volume: f32);
+    fn bb_audio_shutdown();
+}
+
+pub fn sinf(x: f32) -> f32 { IchorPlatform.bb_sinf(x) }
+pub fn cosf(x: f32) -> f32 { IchorPlatform.bb_cosf(x) }
+pub fn tanf(x: f32) -> f32 { IchorPlatform.bb_tanf(x) }
+pub fn asinf(x: f32) -> f32 { IchorPlatform.bb_asinf(x) }
+pub fn acosf(x: f32) -> f32 { IchorPlatform.bb_acosf(x) }
+pub fn atan2f(y: f32, x: f32) -> f32 { IchorPlatform.bb_atan2f(y, x) }
+pub fn sqrtf(x: f32) -> f32 { IchorPlatform.bb_sqrtf(x) }
+pub fn powf(x: f32, y: f32) -> f32 { IchorPlatform.bb_powf(x, y) }
+pub fn floorf(x: f32) -> f32 { IchorPlatform.bb_floorf(x) }
+pub fn ceilf(x: f32) -> f32 { IchorPlatform.bb_ceilf(x) }
+pub fn fabsf(x: f32) -> f32 { IchorPlatform.bb_fabsf(x) }
+pub fn fmodf(x: f32, y: f32) -> f32 { IchorPlatform.bb_fmodf(x, y) }
+
+pub fn time_ns() -> u64 { IchorPlatform.bb_time_ns() }
+pub fn sleep_ms(ms: u32) { IchorPlatform.bb_sleep_ms(ms); }
+
+pub fn alloc_bytes(count: u64) -> *mut u8 { IchorPlatform.bb_alloc_bytes(count) }
+pub fn free_bytes(ptr: *mut u8) { IchorPlatform.bb_free_bytes(ptr); }
+pub fn write_u32(base: *mut u8, index: u64, value: u32) { IchorPlatform.bb_write_u32(base, index, value); }
+pub fn read_u32(base: *mut u8, index: u64) -> u32 { IchorPlatform.bb_read_u32(base as *const u8, index) }
+pub fn clear_u32(base: *mut u8, count: u64, value: u32) { IchorPlatform.bb_clear_u32(base, count, value); }
+pub fn write_f32(base: *mut u8, index: u64, value: f32) { IchorPlatform.bb_write_f32(base, index, value); }
+pub fn read_f32(base: *mut u8, index: u64) -> f32 { IchorPlatform.bb_read_f32(base as *const u8, index) }
+pub fn clear_f32(base: *mut u8, count: u64, value: f32) { IchorPlatform.bb_clear_f32(base, count, value); }
+pub fn fill_span_u32(base: *mut u8, start: u64, count: u64, value: u32) { IchorPlatform.bb_fill_span_u32(base, start, count, value); }
+
+pub fn write_text_file(path: &str, content: &String) -> i32 {
+    let mut cpath = String.new();
+    cpath.push_str(path);
+    cpath.push('\0');
+    let p: *const u8 = @unsafe { cpath.as_str() as *const u8 };
+    let data: *const u8 = @unsafe { content.as_str() as *const u8 };
+    let len = content.as_bytes().len() as u64;
+    IchorPlatform.bb_write_file(p, data, len)
+}
+
+pub fn read_text_file(path: &str) -> String {
+    let mut cpath = String.new();
+    cpath.push_str(path);
+    cpath.push('\0');
+    let p: *const u8 = @unsafe { cpath.as_str() as *const u8 };
+    let max_len: u64 = 262144;
+    let buf = alloc_bytes(max_len);
+    let n = IchorPlatform.bb_read_file(p, buf, max_len);
+    let mut out = String.new();
+    if n > 0 {
+        let mut i: i32 = 0;
+        while i < n {
+            let addr: usize = @unsafe { (buf as usize) + (i as usize) };
+            let bp: *const u8 = @unsafe { addr as *const u8 };
+            let b: u8 = @unsafe { *bp };
+            out.push(b as char);
+            i += 1;
+        }
+    }
+    free_bytes(buf);
+    out
+}
+
+pub fn write_ppm_str(path: &str, pixels: *mut u8, width: i32, height: i32) -> i32 {
+    let mut cpath = String.new();
+    cpath.push_str(path);
+    cpath.push('\0');
+    let p: *const u8 = @unsafe { cpath.as_str() as *const u8 };
+    IchorPlatform.bb_write_ppm(p, pixels as *const u8, width, height)
+}
+
+pub fn window_init_str(title: &str, width: i32, height: i32, scale: i32) -> i32 {
+    let mut ctitle = String.new();
+    ctitle.push_str(title);
+    ctitle.push('\0');
+    let p: *const u8 = @unsafe { ctitle.as_str() as *const u8 };
+    IchorPlatform.bb_window_init(p, width, height, scale)
+}
+
+pub fn window_poll() -> bool { IchorPlatform.bb_window_poll() != 0 }
+pub fn window_present(pixels: *mut u8, width: i32, height: i32) {
+    IchorPlatform.bb_window_present(pixels as *const u8, width, height);
+}
+pub fn window_shutdown() { IchorPlatform.bb_window_shutdown(); }
+pub fn key_down(key_id: i32) -> bool { IchorPlatform.bb_key_down(key_id) != 0 }
+pub fn mouse_x() -> f32 { IchorPlatform.bb_mouse_x() }
+pub fn mouse_y() -> f32 { IchorPlatform.bb_mouse_y() }
+pub fn mouse_buttons() -> u32 { IchorPlatform.bb_mouse_buttons() }
+
+pub fn audio_init() -> bool { IchorPlatform.bb_audio_init() == 0 }
+pub fn audio_tone(freq_hz: f32, duration_ms: i32, volume: f32) {
+    IchorPlatform.bb_audio_tone(freq_hz, duration_ms, volume);
+}
+pub fn audio_shutdown() { IchorPlatform.bb_audio_shutdown(); }

@@ -1,0 +1,25 @@
+// ichor_log — Structured logging helpers powered by LogEffect.
+
+pub fn level_info() -> i32 { 0 }
+pub fn level_warn() -> i32 { 1 }
+pub fn level_error() -> i32 { 2 }
+pub fn level_debug() -> i32 { 3 }
+
+pub fn info(msg: &str) {
+    print_str("[Ichor INFO] ");
+    println_str(msg);
+}
+
+pub fn warn(msg: &str) {
+    print_str("[Ichor WARN] ");
+    println_str(msg);
+}
+
+pub fn error(msg: &str) {
+    print_str("[Ichor ERR ] ");
+    println_str(msg);
+}
+
+pub fn emit_code(level: i32, code: i64) / {ichor.effects.LogEffect} {
+    perform ichor.effects.LogEffect.log_entry(level, code);
+}

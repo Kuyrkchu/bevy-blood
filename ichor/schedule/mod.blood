@@ -1,0 +1,158 @@
+// ichor_schedule — Schedule labels (First, PreUpdate, StateTransition,
+// FixedUpdate, Update, PostUpdate, Render, Last), ordered SystemEntry,
+// and algebraic effect CustomSystemEffect for user-defined game systems.
+
+pub effect CustomSystemEffect {
+    op run_system(id: i32, world_ptr: usize) -> ();
+}
+
+pub deep handler NoopSystems for CustomSystemEffect {
+    return(x) { x }
+    op run_system(id, world_ptr) {
+        resume(())
+    }
+}
+
+pub fn stage_startup() -> i32 { 0 }
+pub fn stage_first() -> i32 { 1 }
+pub fn stage_pre_update() -> i32 { 2 }
+pub fn stage_state_transition() -> i32 { 3 }
+pub fn stage_fixed_update() -> i32 { 4 }
+pub fn stage_update() -> i32 { 5 }
+pub fn stage_post_update() -> i32 { 6 }
+pub fn stage_render() -> i32 { 7 }
+pub fn stage_last() -> i32 { 8 }
+
+pub enum BuiltinSystem {
+    TimeTick,
+    InputPoll,
+    StateApply,
+    PhysicsStep,
+    ParticlesStep,
+    HierarchyPropagate,
+    CommandsFlush,
+    EventsUpdate,
+    DiagnosticsUpdate,
+    User(i32),
+}
+
+pub struct SystemEntry {
+    pub stage: i32,
+    pub order: i32,
+    pub kind: BuiltinSystem,
+}
+
+impl SystemEntry {
+    pub fn new(stage: i32, order: i32, kind: BuiltinSystem) -> SystemEntry {
+        SystemEntry { stage: stage, order: order, kind: kind }
+    }
+    pub fn user(stage: i32, order: i32, id: i32) -> SystemEntry {
+        SystemEntry { stage: stage, order: order, kind: BuiltinSystem.User(id) }
+    }
+}
+
+pub struct Schedule {
+    pub entries: Vec<SystemEntry>,
+}
+
+impl Schedule {
+    pub fn new() -> Schedule {
+        Schedule { entries: Vec.new() }
+    }
+
+    pub fn add(self: &mut Schedule, stage: i32, order: i32, kind: BuiltinSystem) {
+        self.entries.push(SystemEntry.new(stage, order, kind));
+    }
+
+    pub fn add_user(self: &mut Schedule, stage: i32, order: i32, id: i32) {
+        self.entries.push(SystemEntry.user(stage, order, id));
+    }
+
+    pub fn run_stage(
+        self: &Schedule,
+        stage: i32,
+        world: &mut ichor.ecs.World,
+    ) / {ichor.effects.TimeEffect, CustomSystemEffect} {
+        // Collect indices matching stage, sorted by order (stable insertion sort)
+        let mut idxs: Vec<usize> = Vec.new();
+        let mut i: usize = 0;
+        while i < self.entries.len() {
+            if self.entries[i].stage == stage {
+                idxs.push(i);
+            }
+            i += 1;
+        }
+        let mut a: usize = 1;
+        while a < idxs.len() {
+            let key = idxs[a];
+            let ko = self.entries[key].order;
+            let mut b = a;
+            while b > 0 && self.entries[idxs[b - 1]].order > ko {
+                idxs[b] = idxs[b - 1];
+                b -= 1;
+            }
+            idxs[b] = key;
+            a += 1;
+        }
+
+        let t_start = ichor.ffi.time_ns();
+        let mut k: usize = 0;
+        while k < idxs.len() {
+            let e = &self.entries[idxs[k]];
+            match e.kind {
+                BuiltinSystem.TimeTick => {
+                    world.diagnostics.effect_ops += 1;
+                    world.time.tick_from_clock();
+                },
+                BuiltinSystem.InputPoll => {
+                    if world.replay.playing {
+                        let mask = world.replay.next_input();
+                        world.input.apply_keys_u32(mask);
+                    } else if !world.window.headless {
+                        world.input.poll_platform();
+                    }
+                    if world.replay.recording {
+                        let mask = world.input.pack_keys_u32();
+                        world.replay.record_input(mask);
+                    }
+                },
+                BuiltinSystem.StateApply => {
+                    world.state.apply_transitions();
+                },
+                BuiltinSystem.PhysicsStep => {
+                    let fd = world.time.fixed_delta_secs;
+                    ichor.physics.step_physics(world, fd);
+                },
+                BuiltinSystem.ParticlesStep => {
+                    let dt = world.time.delta_secs;
+                    ichor.physics.step_particles(world, dt);
+                },
+                BuiltinSystem.HierarchyPropagate => {
+                    ichor.hierarchy.propagate_transforms(world);
+                },
+                BuiltinSystem.CommandsFlush => {
+                    world.flush_commands();
+                },
+                BuiltinSystem.EventsUpdate => {
+                    world.events.update();
+                },
+                BuiltinSystem.DiagnosticsUpdate => {
+                    world.diagnostics.fps = world.time.fps_smooth;
+                    world.diagnostics.frame_time_ms = world.time.raw_delta_secs * 1000.0;
+                    world.diagnostics.entity_count = world.entity_count();
+                    world.diagnostics.events_processed = world.events.total_sent;
+                    world.diagnostics.archetype_count = ichor.scene.count_distinct_archetypes(&*world);
+                },
+                BuiltinSystem.User(id) => {
+                    world.diagnostics.effect_ops += 1;
+                    let wp: usize = @unsafe { (world as *mut ichor.ecs.World) as usize };
+                    perform CustomSystemEffect.run_system(id, wp);
+                },
+            }
+            k += 1;
+        }
+        let t_end = ichor.ffi.time_ns();
+        let dur_us = if t_end > t_start { (t_end - t_start) / 1000 } else { 0 };
+        world.diagnostics.set_stage_us(stage, dur_us);
+    }
+}

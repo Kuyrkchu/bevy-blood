@@ -1,0 +1,95 @@
+// Algebraic Effects for Ichor — showcasing Blood's signature feature!
+// Engine subsystems (logging, clock, audio) execute against swappable handlers
+// so headless tests run deterministically with virtual clocks & silent mocks,
+// while interactive apps run with live console logging, OS clock, and SDL3 audio.
+
+pub effect LogEffect {
+    op log_entry(level: i32, code: i64) -> ();
+}
+
+pub effect TimeEffect {
+    op now_ns() -> u64;
+}
+
+pub effect AudioEffect {
+    op play_tone(freq_hz: f32, duration_ms: i32, volume: f32) -> ();
+}
+
+// ---------------------------------------------------------------------------
+// LogEffect handlers
+// ---------------------------------------------------------------------------
+
+pub deep handler ConsoleLogger for LogEffect {
+    let mut count: i64;
+    return(x) { x }
+    op log_entry(level, code) {
+        count += 1;
+        if level == 0 {
+            print_str("[INFO #");
+        } else if level == 1 {
+            print_str("[WARN #");
+        } else if level == 2 {
+            print_str("[ERR  #");
+        } else {
+            print_str("[DBG  #");
+        }
+        print_i64(count);
+        print_str("] code=");
+        println_i64(code);
+        resume(())
+    }
+}
+
+pub deep handler SilentLogger for LogEffect {
+    let mut count: i64;
+    return(x) { x }
+    op log_entry(level, code) {
+        count += 1;
+        resume(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// TimeEffect handlers
+// ---------------------------------------------------------------------------
+
+pub deep handler RealClock for TimeEffect {
+    return(x) { x }
+    op now_ns() {
+        resume(ichor.ffi.time_ns())
+    }
+}
+
+pub deep handler VirtualClock for TimeEffect {
+    let mut current_ns: u64;
+    let step_ns: u64;
+    return(x) { x }
+    op now_ns() {
+        let t = current_ns;
+        current_ns = current_ns + step_ns;
+        resume(t)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// AudioEffect handlers
+// ---------------------------------------------------------------------------
+
+pub deep handler SdlAudioHandler for AudioEffect {
+    let mut played: i64;
+    return(x) { x }
+    op play_tone(freq_hz, duration_ms, volume) {
+        played += 1;
+        ichor.ffi.audio_tone(freq_hz, duration_ms, volume);
+        resume(())
+    }
+}
+
+pub deep handler HeadlessAudioHandler for AudioEffect {
+    let mut played: i64;
+    return(x) { x }
+    op play_tone(freq_hz, duration_ms, volume) {
+        played += 1;
+        resume(())
+    }
+}

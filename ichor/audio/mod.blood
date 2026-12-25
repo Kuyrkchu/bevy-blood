@@ -1,0 +1,25 @@
+// ichor_audio — Procedural sound triggers routed through AudioEffect.
+
+pub fn play_bounce() / {ichor.effects.AudioEffect} {
+    perform ichor.effects.AudioEffect.play_tone(320.0, 65, 0.22);
+}
+
+pub fn play_brick_break(combo: i32) / {ichor.effects.AudioEffect} {
+    let freq = 440.0 + ((combo % 12) as f32) * 55.0;
+    perform ichor.effects.AudioEffect.play_tone(freq, 90, 0.28);
+}
+
+pub fn play_paddle_hit() / {ichor.effects.AudioEffect} {
+    perform ichor.effects.AudioEffect.play_tone(240.0, 55, 0.25);
+}
+
+pub fn play_win_chord() / {ichor.effects.AudioEffect} {
+    perform ichor.effects.AudioEffect.play_tone(523.25, 120, 0.25);
+    perform ichor.effects.AudioEffect.play_tone(659.25, 140, 0.25);
+    perform ichor.effects.AudioEffect.play_tone(783.99, 200, 0.28);
+}
+
+pub fn play_lose() / {ichor.effects.AudioEffect} {
+    perform ichor.effects.AudioEffect.play_tone(190.0, 180, 0.26);
+    perform ichor.effects.AudioEffect.play_tone(140.0, 260, 0.26);
+}

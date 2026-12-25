@@ -1,0 +1,66 @@
+// ichor_diagnostics — Runtime frame/render/ECS telemetry resource.
+
+pub struct Diagnostics {
+    pub fps: f32,
+    pub frame_time_ms: f32,
+    pub entity_count: u32,
+    pub draw_calls: u32,
+    pub triangles_submitted: u32,
+    pub triangles_drawn: u32,
+    pub triangles_culled: u32,
+    pub sprites_drawn: u32,
+    pub particles_active: u32,
+    pub physics_steps: u32,
+    pub events_processed: u64,
+    pub commands_flushed: u64,
+    pub effect_ops: u64,
+    pub archetype_count: u32,
+    pub stage_us: Vec<u64>,
+}
+
+impl Diagnostics {
+    pub fn new() -> Diagnostics {
+        let mut stages: Vec<u64> = Vec.new();
+        let mut i: i32 = 0;
+        while i < 9 {
+            stages.push(0);
+            i += 1;
+        }
+        Diagnostics {
+            fps: 0.0,
+            frame_time_ms: 0.0,
+            entity_count: 0,
+            draw_calls: 0,
+            triangles_submitted: 0,
+            triangles_drawn: 0,
+            triangles_culled: 0,
+            sprites_drawn: 0,
+            particles_active: 0,
+            physics_steps: 0,
+            events_processed: 0,
+            commands_flushed: 0,
+            effect_ops: 0,
+            archetype_count: 0,
+            stage_us: stages,
+        }
+    }
+
+    pub fn set_stage_us(self: &mut Diagnostics, stage: i32, us: u64) {
+        if stage >= 0 && (stage as usize) < self.stage_us.len() {
+            self.stage_us[stage as usize] = us;
+        }
+    }
+
+    pub fn reset_frame(self: &mut Diagnostics) {
+        self.particles_active = 0;
+        self.physics_steps = 0;
+    }
+
+    pub fn begin_render_counters(self: &mut Diagnostics) {
+        self.draw_calls = 0;
+        self.triangles_submitted = 0;
+        self.triangles_drawn = 0;
+        self.triangles_culled = 0;
+        self.sprites_drawn = 0;
+    }
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build script for BevyBlood (Bevy Engine clone written in Blood)
+# Build script for Ichor (Bevy Engine clone written in Blood)
 # Usage:
 #   ./build.sh                 # build showcase_3d, breakout_2d, and engine_tests
 #   ./build.sh showcase_3d     # build only examples/showcase_3d.blood
@@ -53,7 +53,7 @@ compile_platform() {
     sdl_cflags="$(pkg-config --cflags sdl3)"
     echo "==> Compiling C platform shim (SDL3 + libm + clock + PPM)"
     # shellcheck disable=SC2086
-    gcc -O2 -fPIC -Wall -Wextra -c platform/bevy_platform.c $sdl_cflags -o "$BUILD_DIR/obj/bevy_platform.o"
+    gcc -O2 -fPIC -Wall -Wextra -c platform/ichor_platform.c $sdl_cflags -o "$BUILD_DIR/obj/ichor_platform.o"
 }
 
 compile_blood_target() {
@@ -90,7 +90,7 @@ with open(path, "w") as f:
 PY
     "$LLC_BIN" "$ll" "$OPT_LEVEL" -filetype=obj -relocation-model=pic -o "$obj"
     # shellcheck disable=SC2086
-    gcc "$obj" "$BUILD_DIR/obj/bevy_platform.o" "$BLOOD_RUNTIME" \
+    gcc "$obj" "$BUILD_DIR/obj/ichor_platform.o" "$BLOOD_RUNTIME" \
         -Wl,-z,muldefs $sdl_libs -lm -ldl -lpthread -pie -o "$out"
     echo "    Built: $out ($(stat -c %s "$out") bytes)"
 }

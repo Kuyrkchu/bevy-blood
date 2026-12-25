@@ -1,0 +1,33 @@
+// ichor_hierarchy — TransformPlugin: propagates local Transform + Parent chains
+// into GlobalTransform Mat4 matrices (supports arbitrary nesting depth).
+
+pub fn propagate_transforms(world: &mut ichor.ecs.World) {
+    let n = world.alive.len();
+    let req = ichor.ecs.comp_transform();
+    let pbit = ichor.ecs.comp_parent();
+
+    let mut i: usize = 0;
+    while i < n {
+        if world.alive[i] && (world.masks[i] & req) == req {
+            let mut acc = world.transforms[i].compute_matrix();
+            let mut cur_idx = i;
+            let mut depth: i32 = 0;
+            while (world.masks[cur_idx] & pbit) == pbit && depth < 16 {
+                let pe = &world.parents[cur_idx].entity;
+                if !world.is_alive(pe) {
+                    break;
+                }
+                let pidx = pe.index as usize;
+                if (world.masks[pidx] & req) != req {
+                    break;
+                }
+                let pm = world.transforms[pidx].compute_matrix();
+                acc = pm.mul(&acc);
+                cur_idx = pidx;
+                depth += 1;
+            }
+            world.global_transforms[i] = ichor.ecs.GlobalTransform.from_mat(acc);
+        }
+        i += 1;
+    }
+}

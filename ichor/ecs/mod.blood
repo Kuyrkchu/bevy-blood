@@ -1,0 +1,1085 @@
+// ichor_ecs — Generational Entities, Bitmask Archetype Signatures,
+// Columnar Component Storage, Change Detection, Hierarchy, Events,
+// Deferred Commands, QueryFilter, and World.
+
+// ---------------------------------------------------------------------------
+// Component Bitmask Flags (u64 — 64 slots: 0..31 engine, 32..63 user tags)
+// ---------------------------------------------------------------------------
+
+pub fn comp_transform() -> u64 { 1 }
+pub fn comp_global_transform() -> u64 { 2 }
+pub fn comp_name() -> u64 { 4 }
+pub fn comp_visibility() -> u64 { 8 }
+pub fn comp_parent() -> u64 { 16 }
+pub fn comp_velocity() -> u64 { 32 }
+pub fn comp_rigid_body() -> u64 { 64 }
+pub fn comp_collider() -> u64 { 128 }
+pub fn comp_mesh3d() -> u64 { 256 }
+pub fn comp_sprite() -> u64 { 512 }
+pub fn comp_camera2d() -> u64 { 1024 }
+pub fn comp_camera3d() -> u64 { 2048 }
+pub fn comp_dir_light() -> u64 { 4096 }
+pub fn comp_point_light() -> u64 { 8192 }
+pub fn comp_emitter() -> u64 { 16384 }
+pub fn comp_particle() -> u64 { 32768 }
+pub fn comp_ui_rect() -> u64 { 65536 }
+pub fn comp_text() -> u64 { 131072 }
+pub fn comp_animator() -> u64 { 262144 }
+
+pub fn user_tag_bit(slot: u32) -> u64 {
+    let shift: u64 = (32 + (slot % 32)) as u64;
+    (1 as u64) << shift
+}
+
+// ---------------------------------------------------------------------------
+// Entity (generational index — prevents dangling handle bugs!)
+// ---------------------------------------------------------------------------
+
+pub struct Entity {
+    pub index: u32,
+    pub generation: u32,
+}
+
+impl Entity {
+    pub fn new(index: u32, generation: u32) -> Entity {
+        Entity { index: index, generation: generation }
+    }
+    pub fn invalid() -> Entity {
+        Entity { index: 4294967295, generation: 0 }
+    }
+    pub fn is_valid(self: &Entity) -> bool {
+        self.index != 4294967295
+    }
+    pub fn eq(self: &Entity, other: &Entity) -> bool {
+        self.index == other.index && self.generation == other.generation
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Core Bevy Components
+// ---------------------------------------------------------------------------
+
+pub struct Transform {
+    pub translation: ichor.math.Vec3,
+    pub rotation: ichor.math.Quat,
+    pub scale: ichor.math.Vec3,
+}
+
+impl Transform {
+    pub fn identity() -> Transform {
+        Transform {
+            translation: ichor.math.Vec3.zero(),
+            rotation: ichor.math.Quat.identity(),
+            scale: ichor.math.Vec3.one(),
+        }
+    }
+    pub fn from_xyz(x: f32, y: f32, z: f32) -> Transform {
+        Transform {
+            translation: ichor.math.Vec3.new(x, y, z),
+            rotation: ichor.math.Quat.identity(),
+            scale: ichor.math.Vec3.one(),
+        }
+    }
+    pub fn from_trs(t: ichor.math.Vec3, r: ichor.math.Quat, s: ichor.math.Vec3) -> Transform {
+        Transform { translation: t, rotation: r, scale: s }
+    }
+    pub fn compute_matrix(self: &Transform) -> ichor.math.Mat4 {
+        ichor.math.Mat4.from_trs(&self.translation, &self.rotation, &self.scale)
+    }
+}
+
+pub struct GlobalTransform {
+    pub matrix: ichor.math.Mat4,
+}
+
+impl GlobalTransform {
+    pub fn identity() -> GlobalTransform {
+        GlobalTransform { matrix: ichor.math.Mat4.identity() }
+    }
+    pub fn from_mat(m: ichor.math.Mat4) -> GlobalTransform {
+        GlobalTransform { matrix: m }
+    }
+    pub fn translation(self: &GlobalTransform) -> ichor.math.Vec3 {
+        self.matrix.translation()
+    }
+}
+
+pub struct Name {
+    pub value: String,
+}
+
+impl Name {
+    pub fn new(label: &str) -> Name {
+        let mut s = String.new();
+        s.push_str(label);
+        Name { value: s }
+    }
+}
+
+pub struct Visibility {
+    pub visible: bool,
+}
+
+impl Visibility {
+    pub fn visible() -> Visibility { Visibility { visible: true } }
+    pub fn hidden() -> Visibility { Visibility { visible: false } }
+    pub fn new(v: bool) -> Visibility { Visibility { visible: v } }
+}
+
+pub struct Parent {
+    pub entity: Entity,
+}
+
+impl Parent {
+    pub fn new(entity: Entity) -> Parent { Parent { entity: entity } }
+    pub fn none() -> Parent { Parent { entity: Entity.invalid() } }
+}
+
+pub struct Velocity {
+    pub linear: ichor.math.Vec3,
+    pub angular: ichor.math.Vec3,
+}
+
+impl Velocity {
+    pub fn zero() -> Velocity {
+        Velocity { linear: ichor.math.Vec3.zero(), angular: ichor.math.Vec3.zero() }
+    }
+    pub fn new(lin: ichor.math.Vec3, ang: ichor.math.Vec3) -> Velocity {
+        Velocity { linear: lin, angular: ang }
+    }
+}
+
+pub struct RigidBody {
+    pub is_dynamic: bool,
+    pub use_gravity: bool,
+    pub gravity_scale: f32,
+    pub damping: f32,
+    pub restitution: f32,
+}
+
+impl RigidBody {
+    pub fn dynamic(restitution: f32) -> RigidBody {
+        RigidBody {
+            is_dynamic: true,
+            use_gravity: true,
+            gravity_scale: 1.0,
+            damping: 0.02,
+            restitution: restitution,
+        }
+    }
+    pub fn kinematic() -> RigidBody {
+        RigidBody {
+            is_dynamic: false,
+            use_gravity: false,
+            gravity_scale: 0.0,
+            damping: 0.0,
+            restitution: 0.5,
+        }
+    }
+}
+
+pub struct Collider {
+    pub half_extents: ichor.math.Vec3,
+    pub radius: f32,
+    pub is_sphere: bool,
+}
+
+impl Collider {
+    pub fn box_half(hx: f32, hy: f32, hz: f32) -> Collider {
+        Collider {
+            half_extents: ichor.math.Vec3.new(hx, hy, hz),
+            radius: ichor.math.max_f32(hx, ichor.math.max_f32(hy, hz)),
+            is_sphere: false,
+        }
+    }
+    pub fn sphere(radius: f32) -> Collider {
+        Collider {
+            half_extents: ichor.math.Vec3.splat(radius),
+            radius: radius,
+            is_sphere: true,
+        }
+    }
+}
+
+pub struct Mesh3d {
+    pub mesh: ichor.asset.Handle,
+    pub material: ichor.asset.Handle,
+    pub cast_shadow: bool,
+}
+
+impl Mesh3d {
+    pub fn new(mesh: ichor.asset.Handle, material: ichor.asset.Handle, cast_shadow: bool) -> Mesh3d {
+        Mesh3d { mesh: mesh, material: material, cast_shadow: cast_shadow }
+    }
+}
+
+pub struct Sprite {
+    pub color: ichor.math.Color,
+    pub size: ichor.math.Vec2,
+    pub is_circle: bool,
+    pub layer: i32,
+    pub border_color: ichor.math.Color,
+    pub has_border: bool,
+}
+
+impl Sprite {
+    pub fn rect(w: f32, h: f32, color: ichor.math.Color, layer: i32) -> Sprite {
+        Sprite {
+            color: color,
+            size: ichor.math.Vec2.new(w, h),
+            is_circle: false,
+            layer: layer,
+            border_color: ichor.math.Color.white(),
+            has_border: false,
+        }
+    }
+    pub fn circle(diameter: f32, color: ichor.math.Color, layer: i32) -> Sprite {
+        Sprite {
+            color: color,
+            size: ichor.math.Vec2.new(diameter, diameter),
+            is_circle: true,
+            layer: layer,
+            border_color: ichor.math.Color.white(),
+            has_border: false,
+        }
+    }
+    pub fn with_border(self: &Sprite, bc: ichor.math.Color) -> Sprite {
+        Sprite {
+            color: ichor.math.Color.rgba(self.color.r, self.color.g, self.color.b, self.color.a),
+            size: ichor.math.Vec2.new(self.size.x, self.size.y),
+            is_circle: self.is_circle,
+            layer: self.layer,
+            border_color: bc,
+            has_border: true,
+        }
+    }
+}
+
+pub struct Camera2d {
+    pub zoom: f32,
+    pub active: bool,
+}
+
+impl Camera2d {
+    pub fn new(zoom: f32) -> Camera2d {
+        Camera2d { zoom: zoom, active: true }
+    }
+}
+
+pub struct Camera3d {
+    pub target: ichor.math.Vec3,
+    pub up: ichor.math.Vec3,
+    pub fov_y_deg: f32,
+    pub near: f32,
+    pub far: f32,
+    pub active: bool,
+}
+
+impl Camera3d {
+    pub fn look_at(target: ichor.math.Vec3, fov_y_deg: f32) -> Camera3d {
+        Camera3d {
+            target: target,
+            up: ichor.math.Vec3.unit_y(),
+            fov_y_deg: fov_y_deg,
+            near: 0.15,
+            far: 120.0,
+            active: true,
+        }
+    }
+}
+
+pub struct DirectionalLight {
+    pub direction: ichor.math.Vec3,
+    pub color: ichor.math.Color,
+    pub intensity: f32,
+    pub ambient: f32,
+}
+
+impl DirectionalLight {
+    pub fn new(direction: ichor.math.Vec3, color: ichor.math.Color, intensity: f32, ambient: f32) -> DirectionalLight {
+        DirectionalLight {
+            direction: direction.normalize(),
+            color: color,
+            intensity: intensity,
+            ambient: ambient,
+        }
+    }
+}
+
+pub struct PointLight {
+    pub color: ichor.math.Color,
+    pub intensity: f32,
+    pub radius: f32,
+}
+
+impl PointLight {
+    pub fn new(color: ichor.math.Color, intensity: f32, radius: f32) -> PointLight {
+        PointLight { color: color, intensity: intensity, radius: radius }
+    }
+}
+
+pub struct ParticleEmitter {
+    pub rate: f32,
+    pub accum: f32,
+    pub color_start: ichor.math.Color,
+    pub color_end: ichor.math.Color,
+    pub speed: f32,
+    pub lifetime: f32,
+    pub active: bool,
+}
+
+impl ParticleEmitter {
+    pub fn new(rate: f32, speed: f32, lifetime: f32, c_start: ichor.math.Color, c_end: ichor.math.Color) -> ParticleEmitter {
+        ParticleEmitter {
+            rate: rate,
+            accum: 0.0,
+            color_start: c_start,
+            color_end: c_end,
+            speed: speed,
+            lifetime: lifetime,
+            active: true,
+        }
+    }
+}
+
+pub struct Particle {
+    pub color: ichor.math.Color,
+    pub end_color: ichor.math.Color,
+    pub age: f32,
+    pub max_age: f32,
+    pub size: f32,
+    pub is_2d: bool,
+}
+
+impl Particle {
+    pub fn new(color: ichor.math.Color, end_color: ichor.math.Color, max_age: f32, size: f32, is_2d: bool) -> Particle {
+        Particle {
+            color: color,
+            end_color: end_color,
+            age: 0.0,
+            max_age: max_age,
+            size: size,
+            is_2d: is_2d,
+        }
+    }
+}
+
+pub struct UiRect {
+    pub rect: ichor.math.Rect,
+    pub fill: ichor.math.Color,
+    pub border: ichor.math.Color,
+    pub has_border: bool,
+    pub z_order: i32,
+}
+
+impl UiRect {
+    pub fn new(x: f32, y: f32, w: f32, h: f32, fill: ichor.math.Color, border: ichor.math.Color, z: i32) -> UiRect {
+        UiRect {
+            rect: ichor.math.Rect.new(x, y, w, h),
+            fill: fill,
+            border: border,
+            has_border: true,
+            z_order: z,
+        }
+    }
+}
+
+pub struct TextLabel {
+    pub text: String,
+    pub x: i32,
+    pub y: i32,
+    pub color: ichor.math.Color,
+    pub scale: i32,
+}
+
+impl TextLabel {
+    pub fn new(text: &str, x: i32, y: i32, color: ichor.math.Color, scale: i32) -> TextLabel {
+        let mut s = String.new();
+        s.push_str(text);
+        TextLabel { text: s, x: x, y: y, color: color, scale: scale }
+    }
+}
+
+pub struct Animator {
+    pub rot_speed: ichor.math.Vec3,
+    pub bob_amp: f32,
+    pub bob_freq: f32,
+    pub base_y: f32,
+    pub phase: f32,
+    pub orbit_radius: f32,
+    pub orbit_speed: f32,
+}
+
+impl Animator {
+    pub fn spin(rx: f32, ry: f32, rz: f32) -> Animator {
+        Animator {
+            rot_speed: ichor.math.Vec3.new(rx, ry, rz),
+            bob_amp: 0.0,
+            bob_freq: 0.0,
+            base_y: 0.0,
+            phase: 0.0,
+            orbit_radius: 0.0,
+            orbit_speed: 0.0,
+        }
+    }
+    pub fn orbit_and_spin(radius: f32, orbit_speed: f32, phase: f32, spin_y: f32, bob_amp: f32, base_y: f32) -> Animator {
+        Animator {
+            rot_speed: ichor.math.Vec3.new(0.0, spin_y, 0.0),
+            bob_amp: bob_amp,
+            bob_freq: 1.8,
+            base_y: base_y,
+            phase: phase,
+            orbit_radius: radius,
+            orbit_speed: orbit_speed,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// QueryFilter — Bevy's With<T>, Without<T>, Changed<T>, Added<T> semantics
+// ---------------------------------------------------------------------------
+
+pub struct QueryFilter {
+    pub with_mask: u64,
+    pub without_mask: u64,
+    pub changed_since: u64,
+    pub added_since: u64,
+}
+
+impl QueryFilter {
+    pub fn with(mask: u64) -> QueryFilter {
+        QueryFilter { with_mask: mask, without_mask: 0, changed_since: 0, added_since: 0 }
+    }
+    pub fn with_without(with_mask: u64, without_mask: u64) -> QueryFilter {
+        QueryFilter { with_mask: with_mask, without_mask: without_mask, changed_since: 0, added_since: 0 }
+    }
+    pub fn changed(mask: u64, since_tick: u64) -> QueryFilter {
+        QueryFilter { with_mask: mask, without_mask: 0, changed_since: since_tick, added_since: 0 }
+    }
+    pub fn added(mask: u64, since_tick: u64) -> QueryFilter {
+        QueryFilter { with_mask: mask, without_mask: 0, changed_since: 0, added_since: since_tick }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Double-Buffered Events (matching Bevy Events<E>)
+// ---------------------------------------------------------------------------
+
+pub struct EventRecord {
+    pub kind: i32,
+    pub entity: Entity,
+    pub a: i64,
+    pub b: i64,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl EventRecord {
+    pub fn new(kind: i32, entity: Entity, a: i64, b: i64, x: f32, y: f32) -> EventRecord {
+        EventRecord { kind: kind, entity: entity, a: a, b: b, x: x, y: y }
+    }
+}
+
+pub struct EventQueue {
+    pub current: Vec<EventRecord>,
+    pub previous: Vec<EventRecord>,
+    pub total_sent: u64,
+}
+
+impl EventQueue {
+    pub fn new() -> EventQueue {
+        EventQueue { current: Vec.new(), previous: Vec.new(), total_sent: 0 }
+    }
+
+    pub fn send(self: &mut EventQueue, kind: i32, entity: Entity, a: i64, b: i64, x: f32, y: f32) {
+        self.current.push(EventRecord.new(kind, entity, a, b, x, y));
+        self.total_sent += 1;
+    }
+
+    // Swaps buffers so events remain readable for 2 frames (exact Bevy behavior).
+    pub fn update(self: &mut EventQueue) {
+        self.previous = Vec.new();
+        let mut i: usize = 0;
+        while i < self.current.len() {
+            let e = &self.current[i];
+            self.previous.push(EventRecord.new(e.kind, Entity.new(e.entity.index, e.entity.generation), e.a, e.b, e.x, e.y));
+            i += 1;
+        }
+        self.current = Vec.new();
+    }
+
+    pub fn len_all(self: &EventQueue) -> usize {
+        self.previous.len() + self.current.len()
+    }
+
+    pub fn count_kind(self: &EventQueue, kind: i32) -> usize {
+        let mut c: usize = 0;
+        let mut i: usize = 0;
+        while i < self.previous.len() {
+            if self.previous[i].kind == kind { c += 1; }
+            i += 1;
+        }
+        let mut j: usize = 0;
+        while j < self.current.len() {
+            if self.current[j].kind == kind { c += 1; }
+            j += 1;
+        }
+        c
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Deferred Commands Queue (matching Bevy Commands)
+// ---------------------------------------------------------------------------
+
+pub enum Command {
+    Despawn { entity: Entity },
+    SetVisible { entity: Entity, visible: bool },
+    SetParent { child: Entity, parent: Entity },
+    AddMask { entity: Entity, bit: u64 },
+    RemoveMask { entity: Entity, bit: u64 },
+    SetPos { entity: Entity, x: f32, y: f32, z: f32 },
+    EmitEvent { kind: i32, entity: Entity, a: i64, b: i64 },
+}
+
+pub struct CommandQueue {
+    pub pending: Vec<Command>,
+    pub total_flushed: u64,
+}
+
+impl CommandQueue {
+    pub fn new() -> CommandQueue {
+        CommandQueue { pending: Vec.new(), total_flushed: 0 }
+    }
+    pub fn despawn(self: &mut CommandQueue, entity: Entity) {
+        self.pending.push(Command.Despawn { entity: entity });
+    }
+    pub fn set_visible(self: &mut CommandQueue, entity: Entity, visible: bool) {
+        self.pending.push(Command.SetVisible { entity: entity, visible: visible });
+    }
+    pub fn set_parent(self: &mut CommandQueue, child: Entity, parent: Entity) {
+        self.pending.push(Command.SetParent { child: child, parent: parent });
+    }
+    pub fn add_mask(self: &mut CommandQueue, entity: Entity, bit: u64) {
+        self.pending.push(Command.AddMask { entity: entity, bit: bit });
+    }
+    pub fn remove_mask(self: &mut CommandQueue, entity: Entity, bit: u64) {
+        self.pending.push(Command.RemoveMask { entity: entity, bit: bit });
+    }
+    pub fn set_pos(self: &mut CommandQueue, entity: Entity, x: f32, y: f32, z: f32) {
+        self.pending.push(Command.SetPos { entity: entity, x: x, y: y, z: z });
+    }
+    pub fn emit_event(self: &mut CommandQueue, kind: i32, entity: Entity, a: i64, b: i64) {
+        self.pending.push(Command.EmitEvent { kind: kind, entity: entity, a: a, b: b });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// World — The Ichor ECS Database + Resources
+// ---------------------------------------------------------------------------
+
+pub struct World {
+    // Generational entity registry
+    pub alive: Vec<bool>,
+    pub generations: Vec<u32>,
+    pub free_list: Vec<u32>,
+    pub masks: Vec<u64>,
+    pub added_ticks: Vec<u64>,
+    pub changed_ticks: Vec<u64>,
+    pub world_tick: u64,
+    pub live_count: u32,
+
+    // Component columns (archetype/columnar layout)
+    pub transforms: Vec<Transform>,
+    pub global_transforms: Vec<GlobalTransform>,
+    pub names: Vec<Name>,
+    pub visibilities: Vec<Visibility>,
+    pub parents: Vec<Parent>,
+    pub velocities: Vec<Velocity>,
+    pub rigid_bodies: Vec<RigidBody>,
+    pub colliders: Vec<Collider>,
+    pub meshes: Vec<Mesh3d>,
+    pub sprites: Vec<Sprite>,
+    pub camera2ds: Vec<Camera2d>,
+    pub camera3ds: Vec<Camera3d>,
+    pub dir_lights: Vec<DirectionalLight>,
+    pub point_lights: Vec<PointLight>,
+    pub emitters: Vec<ParticleEmitter>,
+    pub particles: Vec<Particle>,
+    pub ui_rects: Vec<UiRect>,
+    pub texts: Vec<TextLabel>,
+    pub animators: Vec<Animator>,
+
+    // Custom user component payload columns
+    pub user_i64: Vec<i64>,
+    pub user_f32: Vec<f32>,
+
+    // Built-in engine resources
+    pub time: ichor.time.Time,
+    pub input: ichor.input.Input,
+    pub window: ichor.window.WindowConfig,
+    pub clear_color: ichor.window.ClearColor,
+    pub state: ichor.state.StateMachine,
+    pub diagnostics: ichor.diagnostics.Diagnostics,
+    pub assets: ichor.asset.Assets,
+    pub events: EventQueue,
+    pub commands: CommandQueue,
+
+    // Feature flags & deterministic RNG
+    pub show_grid: bool,
+    pub lights_enabled: bool,
+    pub show_wireframe: bool,
+    pub show_shadows: bool,
+    pub show_inspector: bool,
+    pub step_one_frame: bool,
+    pub gizmos: ichor.gizmos.GizmoBuffer,
+    pub replay: ichor.replay.ReplayLog,
+    pub dump_scene_path: String,
+    pub save_replay_path: String,
+    pub load_replay_path: String,
+    pub rng_state: u32,
+    pub gravity: f32,
+    pub ground_y: f32,
+
+    // Generic game/app resources (used by examples & user apps)
+    pub score: i64,
+    pub lives: i32,
+    pub aux_i64: i64,
+    pub aux_f32_a: f32,
+    pub aux_f32_b: f32,
+    pub aux_f32_c: f32,
+    pub cam_yaw: f32,
+    pub cam_pitch: f32,
+    pub cam_dist: f32,
+    pub active_scene_preset: i32,
+}
+
+impl World {
+    pub fn new() -> World {
+        World {
+            alive: Vec.new(),
+            generations: Vec.new(),
+            free_list: Vec.new(),
+            masks: Vec.new(),
+            added_ticks: Vec.new(),
+            changed_ticks: Vec.new(),
+            world_tick: 1,
+            live_count: 0,
+
+            transforms: Vec.new(),
+            global_transforms: Vec.new(),
+            names: Vec.new(),
+            visibilities: Vec.new(),
+            parents: Vec.new(),
+            velocities: Vec.new(),
+            rigid_bodies: Vec.new(),
+            colliders: Vec.new(),
+            meshes: Vec.new(),
+            sprites: Vec.new(),
+            camera2ds: Vec.new(),
+            camera3ds: Vec.new(),
+            dir_lights: Vec.new(),
+            point_lights: Vec.new(),
+            emitters: Vec.new(),
+            particles: Vec.new(),
+            ui_rects: Vec.new(),
+            texts: Vec.new(),
+            animators: Vec.new(),
+
+            user_i64: Vec.new(),
+            user_f32: Vec.new(),
+
+            time: ichor.time.Time.new(60.0),
+            input: ichor.input.Input.new(),
+            window: ichor.window.WindowConfig.default(),
+            clear_color: ichor.window.ClearColor.default_ichor(),
+            state: ichor.state.StateMachine.new(0),
+            diagnostics: ichor.diagnostics.Diagnostics.new(),
+            assets: ichor.asset.Assets.new(),
+            events: EventQueue.new(),
+            commands: CommandQueue.new(),
+
+            show_grid: true,
+            lights_enabled: true,
+            show_wireframe: false,
+            show_shadows: true,
+            show_inspector: false,
+            step_one_frame: false,
+            gizmos: ichor.gizmos.GizmoBuffer.new(),
+            replay: ichor.replay.ReplayLog.new(0xBEEFCAFE, 16666667),
+            dump_scene_path: String.new(),
+            save_replay_path: String.new(),
+            load_replay_path: String.new(),
+            rng_state: 0xBEEFCAFE,
+            gravity: -14.0,
+            ground_y: 0.0,
+
+            score: 0,
+            lives: 3,
+            aux_i64: 0,
+            aux_f32_a: 0.0,
+            aux_f32_b: 0.0,
+            aux_f32_c: 0.0,
+            cam_yaw: 0.55,
+            cam_pitch: 0.42,
+            cam_dist: 12.0,
+            active_scene_preset: 0,
+        }
+    }
+
+    pub fn next_rand_u32(self: &mut World) -> u32 {
+        let mut x = self.rng_state;
+        x = x ^ (x << 13);
+        x = x ^ (x >> 17);
+        x = x ^ (x << 5);
+        self.rng_state = x;
+        x
+    }
+
+    pub fn rand_f32(self: &mut World) -> f32 {
+        let r = self.next_rand_u32() & 0xFFFF;
+        (r as f32) / 65535.0
+    }
+
+    pub fn advance_tick(self: &mut World) {
+        self.world_tick += 1;
+    }
+
+    pub fn spawn_entity(self: &mut World) -> Entity {
+        if self.free_list.len() > 0 {
+            let last = self.free_list.len() - 1;
+            let idx = self.free_list[last];
+            self.free_list.pop();
+            let ui = idx as usize;
+            let g = self.generations[ui];
+            self.alive[ui] = true;
+            self.masks[ui] = 0;
+            self.added_ticks[ui] = self.world_tick;
+            self.changed_ticks[ui] = self.world_tick;
+            self.transforms[ui] = Transform.identity();
+            self.global_transforms[ui] = GlobalTransform.identity();
+            self.names[ui] = Name.new("");
+            self.visibilities[ui] = Visibility.visible();
+            self.parents[ui] = Parent.none();
+            self.velocities[ui] = Velocity.zero();
+            self.rigid_bodies[ui] = RigidBody.kinematic();
+            self.colliders[ui] = Collider.sphere(0.5);
+            self.meshes[ui] = Mesh3d.new(ichor.asset.Handle.invalid(), ichor.asset.Handle.invalid(), false);
+            self.sprites[ui] = Sprite.rect(1.0, 1.0, ichor.math.Color.white(), 0);
+            self.camera2ds[ui] = Camera2d.new(1.0);
+            self.camera3ds[ui] = Camera3d.look_at(ichor.math.Vec3.zero(), 55.0);
+            self.dir_lights[ui] = DirectionalLight.new(ichor.math.Vec3.new(-0.4, -1.0, -0.3), ichor.math.Color.white(), 1.0, 0.2);
+            self.point_lights[ui] = PointLight.new(ichor.math.Color.white(), 1.0, 10.0);
+            self.emitters[ui] = ParticleEmitter.new(0.0, 1.0, 1.0, ichor.math.Color.white(), ichor.math.Color.black());
+            self.particles[ui] = Particle.new(ichor.math.Color.white(), ichor.math.Color.black(), 1.0, 0.2, false);
+            self.ui_rects[ui] = UiRect.new(0.0, 0.0, 0.0, 0.0, ichor.math.Color.black(), ichor.math.Color.white(), 0);
+            self.texts[ui] = TextLabel.new("", 0, 0, ichor.math.Color.white(), 1);
+            self.animators[ui] = Animator.spin(0.0, 0.0, 0.0);
+            self.user_i64[ui] = 0;
+            self.user_f32[ui] = 0.0;
+            self.live_count += 1;
+            return Entity.new(idx, g);
+        }
+
+        let idx = self.alive.len() as u32;
+        self.alive.push(true);
+        self.generations.push(1);
+        self.masks.push(0);
+        self.added_ticks.push(self.world_tick);
+        self.changed_ticks.push(self.world_tick);
+
+        self.transforms.push(Transform.identity());
+        self.global_transforms.push(GlobalTransform.identity());
+        self.names.push(Name.new(""));
+        self.visibilities.push(Visibility.visible());
+        self.parents.push(Parent.none());
+        self.velocities.push(Velocity.zero());
+        self.rigid_bodies.push(RigidBody.kinematic());
+        self.colliders.push(Collider.sphere(0.5));
+        self.meshes.push(Mesh3d.new(ichor.asset.Handle.invalid(), ichor.asset.Handle.invalid(), false));
+        self.sprites.push(Sprite.rect(1.0, 1.0, ichor.math.Color.white(), 0));
+        self.camera2ds.push(Camera2d.new(1.0));
+        self.camera3ds.push(Camera3d.look_at(ichor.math.Vec3.zero(), 55.0));
+        self.dir_lights.push(DirectionalLight.new(ichor.math.Vec3.new(-0.4, -1.0, -0.3), ichor.math.Color.white(), 1.0, 0.2));
+        self.point_lights.push(PointLight.new(ichor.math.Color.white(), 1.0, 10.0));
+        self.emitters.push(ParticleEmitter.new(0.0, 1.0, 1.0, ichor.math.Color.white(), ichor.math.Color.black()));
+        self.particles.push(Particle.new(ichor.math.Color.white(), ichor.math.Color.black(), 1.0, 0.2, false));
+        self.ui_rects.push(UiRect.new(0.0, 0.0, 0.0, 0.0, ichor.math.Color.black(), ichor.math.Color.white(), 0));
+        self.texts.push(TextLabel.new("", 0, 0, ichor.math.Color.white(), 1));
+        self.animators.push(Animator.spin(0.0, 0.0, 0.0));
+        self.user_i64.push(0);
+        self.user_f32.push(0.0);
+        self.live_count += 1;
+        Entity.new(idx, 1)
+    }
+
+    pub fn is_alive(self: &World, e: &Entity) -> bool {
+        if !e.is_valid() { return false; }
+        let idx = e.index as usize;
+        idx < self.alive.len() && self.alive[idx] && self.generations[idx] == e.generation
+    }
+
+    pub fn despawn(self: &mut World, e: &Entity) -> bool {
+        if !self.is_alive(e) { return false; }
+        let idx = e.index as usize;
+        self.alive[idx] = false;
+        self.generations[idx] = self.generations[idx] + 1;
+        self.masks[idx] = 0;
+        self.free_list.push(e.index);
+        if self.live_count > 0 {
+            self.live_count -= 1;
+        }
+        true
+    }
+
+    pub fn entity_count(self: &World) -> u32 {
+        self.live_count
+    }
+
+    pub fn matches_filter(self: &World, idx: usize, filter: &QueryFilter) -> bool {
+        if !self.alive[idx] { return false; }
+        let m = self.masks[idx];
+        if (m & filter.with_mask) != filter.with_mask { return false; }
+        if (m & filter.without_mask) != 0 { return false; }
+        if filter.changed_since > 0 && self.changed_ticks[idx] < filter.changed_since { return false; }
+        if filter.added_since > 0 && self.added_ticks[idx] < filter.added_since { return false; }
+        true
+    }
+
+    pub fn query(self: &World, filter: &QueryFilter) -> Vec<Entity> {
+        let mut out: Vec<Entity> = Vec.new();
+        let n = self.alive.len();
+        let mut i: usize = 0;
+        while i < n {
+            if self.matches_filter(i, filter) {
+                out.push(Entity.new(i as u32, self.generations[i]));
+            }
+            i += 1;
+        }
+        out
+    }
+
+    pub fn mark_changed(self: &mut World, e: &Entity) {
+        if self.is_alive(e) {
+            self.changed_ticks[e.index as usize] = self.world_tick;
+        }
+    }
+
+    pub fn add_mask(self: &mut World, e: &Entity, bit: u64) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.masks[idx] = self.masks[idx] | bit;
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+
+    pub fn remove_mask(self: &mut World, e: &Entity, bit: u64) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.masks[idx] = self.masks[idx] & (!bit);
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+
+    pub fn has_mask(self: &World, e: &Entity, bit: u64) -> bool {
+        if !self.is_alive(e) { return false; }
+        (self.masks[e.index as usize] & bit) == bit
+    }
+
+    // Component insert helpers
+    pub fn insert_transform(self: &mut World, e: &Entity, t: Transform) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.global_transforms[idx] = GlobalTransform.from_mat(t.compute_matrix());
+            self.transforms[idx] = t;
+            self.masks[idx] = self.masks[idx] | comp_transform() | comp_global_transform();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_name(self: &mut World, e: &Entity, name: &str) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.names[idx] = Name.new(name);
+            self.masks[idx] = self.masks[idx] | comp_name();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_visibility(self: &mut World, e: &Entity, v: bool) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.visibilities[idx] = Visibility.new(v);
+            self.masks[idx] = self.masks[idx] | comp_visibility();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_parent(self: &mut World, child: &Entity, parent: &Entity) {
+        if self.is_alive(child) && self.is_alive(parent) {
+            let idx = child.index as usize;
+            self.parents[idx] = Parent.new(Entity.new(parent.index, parent.generation));
+            self.masks[idx] = self.masks[idx] | comp_parent();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_velocity(self: &mut World, e: &Entity, v: Velocity) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.velocities[idx] = v;
+            self.masks[idx] = self.masks[idx] | comp_velocity();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_rigid_body(self: &mut World, e: &Entity, rb: RigidBody) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.rigid_bodies[idx] = rb;
+            self.masks[idx] = self.masks[idx] | comp_rigid_body();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_collider(self: &mut World, e: &Entity, c: Collider) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.colliders[idx] = c;
+            self.masks[idx] = self.masks[idx] | comp_collider();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_mesh3d(self: &mut World, e: &Entity, m: Mesh3d) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.meshes[idx] = m;
+            self.masks[idx] = self.masks[idx] | comp_mesh3d() | comp_visibility();
+            self.visibilities[idx] = Visibility.visible();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_sprite(self: &mut World, e: &Entity, s: Sprite) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.sprites[idx] = s;
+            self.masks[idx] = self.masks[idx] | comp_sprite() | comp_visibility();
+            self.visibilities[idx] = Visibility.visible();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_camera2d(self: &mut World, e: &Entity, cam: Camera2d) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.camera2ds[idx] = cam;
+            self.masks[idx] = self.masks[idx] | comp_camera2d();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_camera3d(self: &mut World, e: &Entity, cam: Camera3d) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.camera3ds[idx] = cam;
+            self.masks[idx] = self.masks[idx] | comp_camera3d();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_dir_light(self: &mut World, e: &Entity, l: DirectionalLight) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.dir_lights[idx] = l;
+            self.masks[idx] = self.masks[idx] | comp_dir_light();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_point_light(self: &mut World, e: &Entity, l: PointLight) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.point_lights[idx] = l;
+            self.masks[idx] = self.masks[idx] | comp_point_light();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_emitter(self: &mut World, e: &Entity, em: ParticleEmitter) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.emitters[idx] = em;
+            self.masks[idx] = self.masks[idx] | comp_emitter();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_particle(self: &mut World, e: &Entity, p: Particle) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.particles[idx] = p;
+            self.masks[idx] = self.masks[idx] | comp_particle() | comp_visibility();
+            self.visibilities[idx] = Visibility.visible();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_ui_rect(self: &mut World, e: &Entity, u: UiRect) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.ui_rects[idx] = u;
+            self.masks[idx] = self.masks[idx] | comp_ui_rect();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_text(self: &mut World, e: &Entity, t: TextLabel) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.texts[idx] = t;
+            self.masks[idx] = self.masks[idx] | comp_text();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+    pub fn insert_animator(self: &mut World, e: &Entity, a: Animator) {
+        if self.is_alive(e) {
+            let idx = e.index as usize;
+            self.animators[idx] = a;
+            self.masks[idx] = self.masks[idx] | comp_animator();
+            self.changed_ticks[idx] = self.world_tick;
+        }
+    }
+
+    // Flush deferred Commands queue atomically.
+    pub fn flush_commands(self: &mut World) {
+        let count = self.commands.pending.len();
+        let mut i: usize = 0;
+        while i < count {
+            let cmd = &self.commands.pending[i];
+            match *cmd {
+                Command.Despawn { entity } => {
+                    let e = Entity.new(entity.index, entity.generation);
+                    self.despawn(&e);
+                },
+                Command.SetVisible { entity, visible } => {
+                    let e = Entity.new(entity.index, entity.generation);
+                    self.insert_visibility(&e, visible);
+                },
+                Command.SetParent { child, parent } => {
+                    let c = Entity.new(child.index, child.generation);
+                    let p = Entity.new(parent.index, parent.generation);
+                    self.insert_parent(&c, &p);
+                },
+                Command.AddMask { entity, bit } => {
+                    let e = Entity.new(entity.index, entity.generation);
+                    self.add_mask(&e, bit);
+                },
+                Command.RemoveMask { entity, bit } => {
+                    let e = Entity.new(entity.index, entity.generation);
+                    self.remove_mask(&e, bit);
+                },
+                Command.SetPos { entity, x, y, z } => {
+                    let e = Entity.new(entity.index, entity.generation);
+                    if self.is_alive(&e) {
+                        self.transforms[e.index as usize].translation = ichor.math.Vec3.new(x, y, z);
+                        self.changed_ticks[e.index as usize] = self.world_tick;
+                    }
+                },
+                Command.EmitEvent { kind, entity, a, b } => {
+                    let e = Entity.new(entity.index, entity.generation);
+                    self.events.send(kind, e, a, b, 0.0, 0.0);
+                },
+            }
+            self.commands.total_flushed += 1;
+            self.diagnostics.commands_flushed += 1;
+            i += 1;
+        }
+        self.commands.pending = Vec.new();
+    }
+}

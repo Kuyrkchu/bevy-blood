@@ -10,7 +10,7 @@ jobs:
   build-and-test:
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout BevyBlood
+      - name: Checkout Ichor
         uses: actions/checkout@v4
 
       - name: Install system dependencies (SDL3/LLVM 18/GCC)
@@ -35,4 +35,4 @@ jobs:
           ./build.sh all
           ./build.sh tests
           ./build/bin/showcase_3d --headless --frames 30 --inspector --gizmos --dump-scene /tmp/scene.json
-          python3 -c 'import json; d = json.load(open("/tmp/scene.json")); assert d["engine"] == "BevyBlood" and d["archetype_count"] > 0 and d["effect_ops"] > 0; print("CI JSON OK:", d)'
+          python3 -c 'import json; d = json.load(open("/tmp/scene.json")); assert d["engine"] == "Ichor" and d["archetype_count"] > 0 and d["effect_ops"] > 0; print("CI JSON OK:", d)'

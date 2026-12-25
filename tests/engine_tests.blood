@@ -1,4 +1,4 @@
-// BevyBlood Engine Unit & Integration Test Suite
+// Ichor Engine Unit & Integration Test Suite
 // Tests:
 //   - Math (Vec2, Vec3, Quat, Mat4, Color, Aabb2d/3d, BoundingSphere, Ray3d)
 //   - ECS (Generational Entities, recycling, stale handle rejection, bitmask Queries,
@@ -10,7 +10,7 @@
 //   - Algebraic effects (VirtualClock, SilentLogger, HeadlessAudioHandler, CustomSystemEffect)
 //   - Software Render pipeline sanity (Framebuffer pixels written)
 
-mod bevy;
+mod ichor;
 
 fn assert_true(cond: bool, label: &str, fails: &mut i32) {
     if cond {
@@ -24,42 +24,42 @@ fn assert_true(cond: bool, label: &str, fails: &mut i32) {
 }
 
 fn approx(a: f32, b: f32, eps: f32) -> bool {
-    bevy.math.abs_f32(a - b) <= eps
+    ichor.math.abs_f32(a - b) <= eps
 }
 
 fn test_math(fails: &mut i32) {
-    println_str("=== bevy.math ===");
-    let a = bevy.math.Vec3.new(3.0, 4.0, 0.0);
+    println_str("=== ichor.math ===");
+    let a = ichor.math.Vec3.new(3.0, 4.0, 0.0);
     assert_true(approx(a.length(), 5.0, 0.001), "Vec3 length 3-4-5", fails);
-    let x = bevy.math.Vec3.unit_x();
-    let y = bevy.math.Vec3.unit_y();
+    let x = ichor.math.Vec3.unit_x();
+    let y = ichor.math.Vec3.unit_y();
     let z = x.cross(&y);
     assert_true(approx(z.z, 1.0, 0.001), "Vec3 cross x*y = z", fails);
 
-    let q = bevy.math.Quat.from_rotation_y(bevy.math.half_pi());
+    let q = ichor.math.Quat.from_rotation_y(ichor.math.half_pi());
     let rx = q.rotate_vec3(&x);
     assert_true(approx(rx.x, 0.0, 0.001) && approx(rx.z, -1.0, 0.001), "Quat 90deg Y rotates +X to -Z", fails);
 
-    let t = bevy.math.Vec3.new(2.0, 3.0, 4.0);
-    let m = bevy.math.Mat4.from_trs(&t, &bevy.math.Quat.identity(), &bevy.math.Vec3.splat(2.0));
-    let pt = m.transform_point(&bevy.math.Vec3.new(1.0, 0.0, 0.0));
+    let t = ichor.math.Vec3.new(2.0, 3.0, 4.0);
+    let m = ichor.math.Mat4.from_trs(&t, &ichor.math.Quat.identity(), &ichor.math.Vec3.splat(2.0));
+    let pt = m.transform_point(&ichor.math.Vec3.new(1.0, 0.0, 0.0));
     assert_true(approx(pt.x, 4.0, 0.001) && approx(pt.y, 3.0, 0.001) && approx(pt.z, 4.0, 0.001), "Mat4 TRS point transform", fails);
 
-    let ray = bevy.math.Ray3d.new(&bevy.math.Vec3.new(0.0, 0.0, 5.0), &bevy.math.Vec3.new(0.0, 0.0, -1.0));
-    let sph = bevy.math.BoundingSphere.new(&bevy.math.Vec3.zero(), 1.0);
+    let ray = ichor.math.Ray3d.new(&ichor.math.Vec3.new(0.0, 0.0, 5.0), &ichor.math.Vec3.new(0.0, 0.0, -1.0));
+    let sph = ichor.math.BoundingSphere.new(&ichor.math.Vec3.zero(), 1.0);
     assert_true(approx(ray.intersect_sphere(&sph), 4.0, 0.001), "Ray3d intersect sphere", fails);
 
-    let bx = bevy.math.Aabb3d.from_center_half(&bevy.math.Vec3.zero(), &bevy.math.Vec3.one());
+    let bx = ichor.math.Aabb3d.from_center_half(&ichor.math.Vec3.zero(), &ichor.math.Vec3.one());
     assert_true(approx(ray.intersect_aabb(&bx), 4.0, 0.001), "Ray3d intersect AABB", fails);
 
-    let c = bevy.math.Color.from_hex(0xFF8000);
+    let c = ichor.math.Color.from_hex(0xFF8000);
     let packed = c.to_argb_u32();
     assert_true(((packed >> 16) & 255) == 255 && ((packed >> 8) & 255) == 128 && (packed & 255) == 0, "Color hex->ARGB packing", fails);
 }
 
 fn test_ecs_and_queries(fails: &mut i32) {
-    println_str("=== bevy.ecs ===");
-    let mut w = bevy.ecs.World.new();
+    println_str("=== ichor.ecs ===");
+    let mut w = ichor.ecs.World.new();
     let e1 = w.spawn_entity();
     let e2 = w.spawn_entity();
     assert_true(w.entity_count() == 2, "spawn increments count", fails);
@@ -75,28 +75,28 @@ fn test_ecs_and_queries(fails: &mut i32) {
     assert_true(w.is_alive(&e3), "new generational handle alive", fails);
 
     // With / Without query filters
-    let tag_enemy = bevy.ecs.user_tag_bit(0);
-    let tag_dead = bevy.ecs.user_tag_bit(1);
+    let tag_enemy = ichor.ecs.user_tag_bit(0);
+    let tag_dead = ichor.ecs.user_tag_bit(1);
     w.add_mask(&e2, tag_enemy);
     w.add_mask(&e3, tag_enemy | tag_dead);
-    let live_enemies = w.query(&bevy.ecs.QueryFilter.with_without(tag_enemy, tag_dead));
+    let live_enemies = w.query(&ichor.ecs.QueryFilter.with_without(tag_enemy, tag_dead));
     assert_true(live_enemies.len() == 1 && live_enemies[0].eq(&e2), "QueryFilter With/Without matches e2 only", fails);
 
     // Change detection
     w.advance_tick();
     let mark_tick = w.world_tick;
-    w.insert_transform(&e2, bevy.ecs.Transform.from_xyz(5.0, 0.0, 0.0));
-    let changed = w.query(&bevy.ecs.QueryFilter.changed(bevy.ecs.comp_transform(), mark_tick));
+    w.insert_transform(&e2, ichor.ecs.Transform.from_xyz(5.0, 0.0, 0.0));
+    let changed = w.query(&ichor.ecs.QueryFilter.changed(ichor.ecs.comp_transform(), mark_tick));
     assert_true(changed.len() == 1 && changed[0].eq(&e2), "Change detection Changed<Transform>", fails);
 
     // Deferred Commands flush
-    w.commands.despawn(bevy.ecs.Entity.new(e3.index, e3.generation));
+    w.commands.despawn(ichor.ecs.Entity.new(e3.index, e3.generation));
     assert_true(w.is_alive(&e3), "Command despawn is deferred before flush", fails);
     w.flush_commands();
     assert_true(!w.is_alive(&e3), "Command despawn applied on flush", fails);
 
     // Double-buffered Events (stay alive 2 frames)
-    w.events.send(7, bevy.ecs.Entity.new(e2.index, e2.generation), 42, 0, 0.0, 0.0);
+    w.events.send(7, ichor.ecs.Entity.new(e2.index, e2.generation), 42, 0, 0.0, 0.0);
     assert_true(w.events.count_kind(7) == 1, "Event visible immediately", fails);
     w.events.update();
     assert_true(w.events.count_kind(7) == 1, "Event persists in previous buffer", fails);
@@ -105,49 +105,49 @@ fn test_ecs_and_queries(fails: &mut i32) {
 }
 
 fn test_hierarchy(fails: &mut i32) {
-    println_str("=== bevy.hierarchy ===");
-    let mut w = bevy.ecs.World.new();
+    println_str("=== ichor.hierarchy ===");
+    let mut w = ichor.ecs.World.new();
     let root = w.spawn_entity();
-    w.insert_transform(&root, bevy.ecs.Transform.from_xyz(10.0, 0.0, 0.0));
+    w.insert_transform(&root, ichor.ecs.Transform.from_xyz(10.0, 0.0, 0.0));
     let child = w.spawn_entity();
-    w.insert_transform(&child, bevy.ecs.Transform.from_xyz(0.0, 5.0, 0.0));
+    w.insert_transform(&child, ichor.ecs.Transform.from_xyz(0.0, 5.0, 0.0));
     w.insert_parent(&child, &root);
     let grand = w.spawn_entity();
-    w.insert_transform(&grand, bevy.ecs.Transform.from_xyz(0.0, 0.0, 3.0));
+    w.insert_transform(&grand, ichor.ecs.Transform.from_xyz(0.0, 0.0, 3.0));
     w.insert_parent(&grand, &child);
 
-    bevy.hierarchy.propagate_transforms(&mut w);
+    ichor.hierarchy.propagate_transforms(&mut w);
     let gp = w.global_transforms[grand.index as usize].translation();
     assert_true(approx(gp.x, 10.0, 0.001) && approx(gp.y, 5.0, 0.001) && approx(gp.z, 3.0, 0.001), "3-level Parent->Child->Grandchild GlobalTransform", fails);
 }
 
 fn test_physics_and_assets(fails: &mut i32) {
-    println_str("=== bevy.physics & bevy.asset ===");
-    let mut w = bevy.ecs.World.new();
+    println_str("=== ichor.physics & ichor.asset ===");
+    let mut w = ichor.ecs.World.new();
     w.ground_y = 0.0;
     w.gravity = -10.0;
 
     let ball = w.spawn_entity();
-    w.insert_transform(&ball, bevy.ecs.Transform.from_xyz(0.0, 0.5, 0.0));
-    w.insert_velocity(&ball, bevy.ecs.Velocity.new(bevy.math.Vec3.new(0.0, -5.0, 0.0), bevy.math.Vec3.zero()));
-    w.insert_rigid_body(&ball, bevy.ecs.RigidBody.dynamic(0.8));
-    w.insert_collider(&ball, bevy.ecs.Collider.sphere(0.5));
-    bevy.physics.step_physics(&mut w, 0.1);
+    w.insert_transform(&ball, ichor.ecs.Transform.from_xyz(0.0, 0.5, 0.0));
+    w.insert_velocity(&ball, ichor.ecs.Velocity.new(ichor.math.Vec3.new(0.0, -5.0, 0.0), ichor.math.Vec3.zero()));
+    w.insert_rigid_body(&ball, ichor.ecs.RigidBody.dynamic(0.8));
+    w.insert_collider(&ball, ichor.ecs.Collider.sphere(0.5));
+    ichor.physics.step_physics(&mut w, 0.1);
     assert_true(w.transforms[ball.index as usize].translation.y >= 0.499, "Ball clamped to ground plane", fails);
     assert_true(w.velocities[ball.index as usize].linear.y > 0.0, "Ball bounced upward with restitution", fails);
     assert_true(w.events.count_kind(100) == 1, "Ground bounce emitted event 100", fails);
 
-    bevy.hierarchy.propagate_transforms(&mut w);
-    let ray = bevy.math.Ray3d.new(&bevy.math.Vec3.new(0.0, 5.0, 0.0), &bevy.math.Vec3.new(0.0, -1.0, 0.0));
-    let hit = bevy.physics.raycast_colliders(&w, &ray);
+    ichor.hierarchy.propagate_transforms(&mut w);
+    let ray = ichor.math.Ray3d.new(&ichor.math.Vec3.new(0.0, 5.0, 0.0), &ichor.math.Vec3.new(0.0, -1.0, 0.0));
+    let hit = ichor.physics.raycast_colliders(&w, &ray);
     assert_true(hit.eq(&ball), "Physics raycast hits bouncing ball", fails);
 
-    let mc = bevy.asset.Mesh.cuboid(1.0, 1.0, 1.0);
-    let mp = bevy.asset.Mesh.plane(4.0, 4);
-    let ms = bevy.asset.Mesh.sphere(1.0, 6, 8);
-    let mt = bevy.asset.Mesh.torus(1.0, 0.25, 8, 6);
-    let my = bevy.asset.Mesh.cylinder(0.5, 2.0, 8);
-    let mr = bevy.asset.Mesh.pyramid(1.0, 1.5);
+    let mc = ichor.asset.Mesh.cuboid(1.0, 1.0, 1.0);
+    let mp = ichor.asset.Mesh.plane(4.0, 4);
+    let ms = ichor.asset.Mesh.sphere(1.0, 6, 8);
+    let mt = ichor.asset.Mesh.torus(1.0, 0.25, 8, 6);
+    let my = ichor.asset.Mesh.cylinder(0.5, 2.0, 8);
+    let mr = ichor.asset.Mesh.pyramid(1.0, 1.5);
     assert_true(mc.tri_count() == 12, "Cuboid has 12 triangles", fails);
     assert_true(mp.tri_count() == 32, "Plane 4x4 has 32 triangles", fails);
     assert_true(ms.tri_count() == 96, "Sphere 6x8 has 96 triangles", fails);
@@ -156,7 +156,7 @@ fn test_physics_and_assets(fails: &mut i32) {
     assert_true(mr.tri_count() == 6, "Pyramid has 6 triangles", fails);
 }
 
-deep handler TestVirtualClock for bevy.effects.TimeEffect {
+deep handler TestVirtualClock for ichor.effects.TimeEffect {
     let mut current_ns: u64;
     let step_ns: u64;
     return(x) { x }
@@ -167,28 +167,28 @@ deep handler TestVirtualClock for bevy.effects.TimeEffect {
     }
 }
 
-deep handler TestSilentLogger for bevy.effects.LogEffect {
+deep handler TestSilentLogger for ichor.effects.LogEffect {
     let mut count: i64;
     return(x) { x }
     op log_entry(level, code) { count += 1; resume(()) }
 }
 
-deep handler TestHeadlessAudio for bevy.effects.AudioEffect {
+deep handler TestHeadlessAudio for ichor.effects.AudioEffect {
     let mut played: i64;
     return(x) { x }
     op play_tone(freq_hz, duration_ms, volume) { played += 1; resume(()) }
 }
 
 fn test_state_and_effects(fails: &mut i32) {
-    println_str("=== bevy.state & bevy.effects ===");
-    let mut sm = bevy.state.StateMachine.new(0);
+    println_str("=== ichor.state & ichor.effects ===");
+    let mut sm = ichor.state.StateMachine.new(0);
     assert_true(sm.in_state(0) && sm.entered_state(0), "State initial active & entered", fails);
     sm.queue_next(2);
     assert_true(sm.in_state(0), "State transition deferred until apply_transitions", fails);
     sm.apply_transitions();
     assert_true(sm.in_state(2) && sm.entered_state(2) && sm.exited_state(0), "State transitioned with enter/exit flags", fails);
 
-    let mut time = bevy.time.Time.new(60.0);
+    let mut time = ichor.time.Time.new(60.0);
     with TestVirtualClock { current_ns: 0, step_ns: 33333334 } handle {
         time.tick_from_clock();
         time.tick_from_clock();
@@ -198,33 +198,33 @@ fn test_state_and_effects(fails: &mut i32) {
     assert_true(time.fixed_steps_this_frame >= 1, "FixedUpdate accumulator stepped", fails);
 
     with TestSilentLogger { count: 0 } handle {
-        bevy.log.emit_code(bevy.log.level_info(), 42);
+        ichor.log.emit_code(ichor.log.level_info(), 42);
     };
     with TestHeadlessAudio { played: 0 } handle {
-        bevy.audio.play_win_chord();
+        ichor.audio.play_win_chord();
     };
     assert_true(true, "Algebraic effects (SilentLogger + HeadlessAudioHandler) handled cleanly", fails);
 }
 
 fn test_render_pipeline(fails: &mut i32) {
-    println_str("=== bevy.render ===");
-    let mut w = bevy.ecs.World.new();
+    println_str("=== ichor.render ===");
+    let mut w = ichor.ecs.World.new();
     let cam = w.spawn_entity();
-    w.insert_transform(&cam, bevy.ecs.Transform.from_xyz(0.0, 2.0, 5.0));
-    w.insert_camera3d(&cam, bevy.ecs.Camera3d.look_at(bevy.math.Vec3.zero(), 55.0));
+    w.insert_transform(&cam, ichor.ecs.Transform.from_xyz(0.0, 2.0, 5.0));
+    w.insert_camera3d(&cam, ichor.ecs.Camera3d.look_at(ichor.math.Vec3.zero(), 55.0));
 
-    let mesh = w.assets.add_mesh(bevy.asset.Mesh.cuboid(1.5, 1.5, 1.5));
-    let mat = w.assets.add_material(bevy.asset.Material.pbr(&bevy.math.Color.from_hex(0x4EA1F3), 0.7, 32.0));
+    let mesh = w.assets.add_mesh(ichor.asset.Mesh.cuboid(1.5, 1.5, 1.5));
+    let mat = w.assets.add_material(ichor.asset.Material.pbr(&ichor.math.Color.from_hex(0x4EA1F3), 0.7, 32.0));
     let box_e = w.spawn_entity();
-    w.insert_transform(&box_e, bevy.ecs.Transform.from_xyz(0.0, 0.0, 0.0));
-    w.insert_mesh3d(&box_e, bevy.ecs.Mesh3d.new(mesh, mat, true));
+    w.insert_transform(&box_e, ichor.ecs.Transform.from_xyz(0.0, 0.0, 0.0));
+    w.insert_mesh3d(&box_e, ichor.ecs.Mesh3d.new(mesh, mat, true));
 
-    bevy.hierarchy.propagate_transforms(&mut w);
+    ichor.hierarchy.propagate_transforms(&mut w);
 
-    let mut fb = bevy.render.Framebuffer.new(160, 90);
-    bevy.render.render_world(&mut w, &mut fb);
-    let center_px = bevy.ffi.read_u32(fb.pixels, (45 * 160 + 80) as u64);
-    let corner_px = bevy.ffi.read_u32(fb.pixels, 0);
+    let mut fb = ichor.render.Framebuffer.new(160, 90);
+    ichor.render.render_world(&mut w, &mut fb);
+    let center_px = ichor.ffi.read_u32(fb.pixels, (45 * 160 + 80) as u64);
+    let corner_px = ichor.ffi.read_u32(fb.pixels, 0);
     assert_true(w.diagnostics.draw_calls == 1, "Render submitted 1 draw call", fails);
     assert_true(w.diagnostics.triangles_drawn > 0, "Render rasterized cube triangles", fails);
     assert_true(center_px != corner_px, "Center cube pixel differs from sky corner pixel", fails);
@@ -256,62 +256,62 @@ fn contains_substr(hay: &str, needle: &str) -> bool {
 }
 
 fn test_upgrades_v02(fails: &mut i32) {
-    println_str("=== bevy.replay, gizmos, scene, inspector ===");
+    println_str("=== ichor.replay, gizmos, scene, inspector ===");
     // ReplayLog bit-exact serialize/deserialize roundtrip
-    let mut rec = bevy.replay.ReplayLog.new(123456, 16666667);
+    let mut rec = ichor.replay.ReplayLog.new(123456, 16666667);
     rec.start_recording(123456);
-    let mut inp = bevy.input.Input.new();
-    inp.set_key(bevy.input.key_a(), true);
-    inp.set_key(bevy.input.key_space(), true);
+    let mut inp = ichor.input.Input.new();
+    inp.set_key(ichor.input.key_a(), true);
+    inp.set_key(ichor.input.key_space(), true);
     let m1 = inp.pack_keys_u32();
     rec.record_input(m1);
-    inp.set_key(bevy.input.key_a(), false);
+    inp.set_key(ichor.input.key_a(), false);
     rec.record_input(inp.pack_keys_u32());
     rec.stop_recording();
 
     let text = rec.serialize();
-    let mut loaded = bevy.replay.ReplayLog.deserialize(&text);
+    let mut loaded = ichor.replay.ReplayLog.deserialize(&text);
     assert_true(loaded.initial_rng == 123456 && loaded.frame_count() == 2, "ReplayLog serialize/deserialize roundtrip", fails);
     loaded.start_playback();
     let r1 = loaded.next_input();
-    let mut inp2 = bevy.input.Input.new();
+    let mut inp2 = ichor.input.Input.new();
     inp2.apply_keys_u32(r1);
-    assert_true(inp2.pressed(bevy.input.key_a()) && inp2.pressed(bevy.input.key_space()), "ReplayLog restores exact frame 0 input bits", fails);
+    assert_true(inp2.pressed(ichor.input.key_a()) && inp2.pressed(ichor.input.key_space()), "ReplayLog restores exact frame 0 input bits", fails);
 
     // GizmoBuffer geometry builders
-    let mut g = bevy.gizmos.GizmoBuffer.new();
-    let m = bevy.math.Mat4.identity();
+    let mut g = ichor.gizmos.GizmoBuffer.new();
+    let m = ichor.math.Mat4.identity();
     g.axes(&m, 1.0);
-    g.aabb(&bevy.math.Aabb3d.from_center_half(&bevy.math.Vec3.zero(), &bevy.math.Vec3.one()), 0xFF00FF00);
+    g.aabb(&ichor.math.Aabb3d.from_center_half(&ichor.math.Vec3.zero(), &ichor.math.Vec3.one()), 0xFF00FF00);
     assert_true(g.line_count() == 15, "GizmoBuffer emitted 3 axes + 12 AABB edges = 15 lines", fails);
 
     // Scene JSON snapshot & archetype count
-    let mut w = bevy.ecs.World.new();
+    let mut w = ichor.ecs.World.new();
     let e1 = w.spawn_entity();
     w.insert_name(&e1, "Hero");
-    w.insert_transform(&e1, bevy.ecs.Transform.from_xyz(1.5, 2.5, 3.5));
+    w.insert_transform(&e1, ichor.ecs.Transform.from_xyz(1.5, 2.5, 3.5));
     let e2 = w.spawn_entity();
     w.insert_name(&e2, "Child");
-    w.insert_transform(&e2, bevy.ecs.Transform.from_xyz(0.0, 1.0, 0.0));
+    w.insert_transform(&e2, ichor.ecs.Transform.from_xyz(0.0, 1.0, 0.0));
     w.insert_parent(&e2, &e1);
-    let archs = bevy.scene.count_distinct_archetypes(&w);
+    let archs = ichor.scene.count_distinct_archetypes(&w);
     assert_true(archs == 2, "Archetype analyzer detects 2 distinct signatures", fails);
-    let json = bevy.scene.export_world_json(&w);
-    assert_true(contains_substr(json.as_str(), "\"engine\": \"BevyBlood\"") && contains_substr(json.as_str(), "\"Hero\"") && contains_substr(json.as_str(), "\"archetype_count\": 2"), "Scene JSON export includes engine, names, and archetypes", fails);
+    let json = ichor.scene.export_world_json(&w);
+    assert_true(contains_substr(json.as_str(), "\"engine\": \"Ichor\"") && contains_substr(json.as_str(), "\"Hero\"") && contains_substr(json.as_str(), "\"archetype_count\": 2"), "Scene JSON export includes engine, names, and archetypes", fails);
 
     // Inspector overlay renders cleanly over framebuffer
     w.show_inspector = true;
-    let mut fb = bevy.render.Framebuffer.new(640, 360);
-    bevy.render.render_world(&mut w, &mut fb);
-    let insp_px = bevy.ffi.read_u32(fb.pixels, (20 * 640 + 600) as u64);
-    let bg_px = bevy.ffi.read_u32(fb.pixels, (20 * 640 + 10) as u64);
+    let mut fb = ichor.render.Framebuffer.new(640, 360);
+    ichor.render.render_world(&mut w, &mut fb);
+    let insp_px = ichor.ffi.read_u32(fb.pixels, (20 * 640 + 600) as u64);
+    let bg_px = ichor.ffi.read_u32(fb.pixels, (20 * 640 + 10) as u64);
     assert_true(insp_px != bg_px, "Built-in Inspector overlay draws panel pixels", fails);
     fb.free();
 }
 
 fn main() -> i32 {
     let mut fails: i32 = 0;
-    println_str("Running BevyBlood Engine Test Suite...");
+    println_str("Running Ichor Engine Test Suite...");
     test_math(&mut fails);
     test_ecs_and_queries(&mut fails);
     test_hierarchy(&mut fails);
@@ -321,7 +321,7 @@ fn main() -> i32 {
     test_upgrades_v02(&mut fails);
 
     if fails == 0 {
-        println_str("ALL BEVYBLOOD TESTS PASSED!");
+        println_str("ALL ICHOR TESTS PASSED!");
         0
     } else {
         print_str("FAILED ASSERTIONS: ");

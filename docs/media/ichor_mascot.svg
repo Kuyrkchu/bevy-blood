@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Kori, the Ichor Engine mascot">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="54%" r="46%">
+      <stop offset="0%" stop-color="#E63956" stop-opacity="0.22"/>
+      <stop offset="65%" stop-color="#38D9FF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0B1021" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bodyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF5A6E"/>
+      <stop offset="52%" stop-color="#E63956"/>
+      <stop offset="100%" stop-color="#BE223E"/>
+    </linearGradient>
+    <linearGradient id="bellyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFA3AD"/>
+      <stop offset="100%" stop-color="#FF788A"/>
+    </linearGradient>
+    <linearGradient id="gillLeft" x1="100%" y1="50%" x2="0%" y2="50%">
+      <stop offset="0%" stop-color="#E63956"/>
+      <stop offset="60%" stop-color="#FF6275"/>
+      <stop offset="100%" stop-color="#38D9FF"/>
+    </linearGradient>
+    <linearGradient id="gillRight" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#E63956"/>
+      <stop offset="60%" stop-color="#FF6275"/>
+      <stop offset="100%" stop-color="#38D9FF"/>
+    </linearGradient>
+    <linearGradient id="gemGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#B8F7FF"/>
+      <stop offset="45%" stop-color="#38D9FF"/>
+      <stop offset="100%" stop-color="#0088CC"/>
+    </linearGradient>
+    <linearGradient id="tailGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D92D4A"/>
+      <stop offset="70%" stop-color="#FF5C72"/>
+      <stop offset="100%" stop-color="#38D9FF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Soft ambient aura (works cleanly on dark and light backgrounds) -->
+  <circle cx="256" cy="272" r="218" fill="url(#glow)"/>
+
+  <!-- Ground contact shadow (Ferris-style grounded charm) -->
+  <ellipse cx="256" cy="422" rx="132" ry="18" fill="#18060E" fill-opacity="0.34"/>
+
+  <!-- Curling tail peeking out behind right side -->
+  <g stroke="#2B0B17" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M322 332 C398 338, 442 292, 428 248 C418 218, 392 224, 386 248 C382 268, 396 290, 366 300 C348 306, 330 302, 318 302 Z" fill="url(#tailGrad)"/>
+  </g>
+  <!-- Tail translucent cyan fin highlight -->
+  <path d="M402 232 C424 236, 434 258, 424 282 C416 270, 412 252, 402 232 Z" fill="#8CF2FF" fill-opacity="0.72"/>
+
+  <!-- Left feathery gills (3 bold rounded fronds framing silhouette like Ferris claws) -->
+  <g stroke="#2B0B17" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Top left gill -->
+    <path d="M138 192 C98 156, 62 128, 72 108 C84 86, 122 120, 152 162 Z" fill="url(#gillLeft)"/>
+    <!-- Mid left gill -->
+    <path d="M126 226 C72 208, 36 196, 38 176 C40 154, 92 176, 134 198 Z" fill="url(#gillLeft)"/>
+    <!-- Bottom left gill -->
+    <path d="M132 260 C82 266, 52 268, 50 248 C48 228, 94 228, 134 236 Z" fill="url(#gillLeft)"/>
+  </g>
+
+  <!-- Right feathery gills -->
+  <g stroke="#2B0B17" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Top right gill -->
+    <path d="M374 192 C414 156, 450 128, 440 108 C428 86, 390 120, 360 162 Z" fill="url(#gillRight)"/>
+    <!-- Mid right gill -->
+    <path d="M386 226 C440 208, 476 196, 474 176 C472 154, 420 176, 378 198 Z" fill="url(#gillRight)"/>
+    <!-- Bottom right gill -->
+    <path d="M380 260 C430 266, 460 268, 462 248 C464 228, 418 228, 378 236 Z" fill="url(#gillRight)"/>
+  </g>
+
+  <!-- Crisp gill feather notch accents -->
+  <g stroke="#A6F6FF" stroke-width="4" stroke-linecap="round" opacity="0.8">
+    <line x1="88" y1="120" x2="106" y2="136"/>
+    <line x1="58" y1="184" x2="80" y2="191"/>
+    <line x1="68" y1="248" x2="90" y2="246"/>
+    <line x1="424" y1="120" x2="406" y2="136"/>
+    <line x1="454" y1="184" x2="432" y2="191"/>
+    <line x1="444" y1="248" x2="422" y2="246"/>
+  </g>
+
+  <!-- Chunky feet (stubby Ferris-like rounded legs) -->
+  <g stroke="#2B0B17" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+    <ellipse cx="192" cy="400" rx="34" ry="22" transform="rotate(-12 192 400)" fill="#D22946"/>
+    <ellipse cx="320" cy="400" rx="34" ry="22" transform="rotate(12 320 400)" fill="#D22946"/>
+    <!-- Little toes -->
+    <path d="M174 408 L170 416 M190 410 L189 419 M208 408 L212 415" stroke="#2B0B17" stroke-width="6"/>
+    <path d="M304 408 L300 415 M322 410 L323 419 M338 408 L342 416" stroke="#2B0B17" stroke-width="6"/>
+  </g>
+
+  <!-- Chunky friendly lower body -->
+  <path d="M158 292 C142 332, 148 398, 256 398 C364 398, 370 332, 354 292 Z"
+        fill="url(#bodyGrad)" stroke="#2B0B17" stroke-width="9" stroke-linejoin="round"/>
+
+  <!-- Soft coral belly patch -->
+  <ellipse cx="256" cy="350" rx="68" ry="40" fill="url(#bellyGrad)"/>
+
+  <!-- Stubby happy arms hugging/framing the cyan blood-crystal drop -->
+  <g stroke="#2B0B17" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M156 308 C126 312, 114 334, 134 348 C148 358, 174 344, 186 332" fill="#E63956"/>
+    <path d="M356 308 C386 312, 398 334, 378 348 C364 358, 338 344, 326 332" fill="#E63956"/>
+  </g>
+
+  <!-- Glowing faceted cyan "Ichor" effect-drop gem held at chest -->
+  <g stroke="#0D253A" stroke-width="6" stroke-linejoin="round">
+    <path d="M256 296 L286 338 L256 368 L226 338 Z" fill="url(#gemGrad)"/>
+    <path d="M256 296 L256 368 L226 338 Z" fill="#8CF2FF" fill-opacity="0.45" stroke="none"/>
+    <path d="M256 308 L268 334 L256 346 L244 334 Z" fill="#FFFFFF" fill-opacity="0.55" stroke="none"/>
+  </g>
+
+  <!-- Big iconic wide rounded head (Ferris-style friendly silhouette!) -->
+  <path d="M114 232 C114 146, 176 112, 256 112 C336 112, 398 146, 398 232 C398 296, 338 318, 256 318 C174 318, 114 296, 114 232 Z"
+        fill="url(#bodyGrad)" stroke="#2B0B17" stroke-width="10" stroke-linejoin="round"/>
+
+  <!-- Smooth top forehead glossy highlight -->
+  <path d="M168 158 C202 128, 308 128, 342 156 C306 144, 206 144, 168 158 Z"
+        fill="#FF98A6" fill-opacity="0.62"/>
+
+  <!-- Little tuft / crown crest (distinctive silhouette at 32x32!) -->
+  <path d="M236 116 L248 86 L264 110 L276 92 L284 116"
+        fill="#FF5A6E" stroke="#2B0B17" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M240 121 L280 121" stroke="#FF5A6E" stroke-width="11" stroke-linecap="round"/>
+
+  <!-- Rosy cheerful cheeks -->
+  <ellipse cx="164" cy="256" rx="22" ry="12" fill="#FF9BA8" fill-opacity="0.72"/>
+  <ellipse cx="348" cy="256" rx="22" ry="12" fill="#FF9BA8" fill-opacity="0.72"/>
+
+  <!-- Iconic big glossy Ferris-style eyes -->
+  <g>
+    <!-- Left eye -->
+    <ellipse cx="196" cy="222" rx="24" ry="30" fill="#180812"/>
+    <ellipse cx="204" cy="210" rx="8.5" ry="11" fill="#FFFFFF"/>
+    <circle cx="187" cy="236" r="4.5" fill="#7CEEFF"/>
+    <!-- Right eye -->
+    <ellipse cx="316" cy="222" rx="24" ry="30" fill="#180812"/>
+    <ellipse cx="324" cy="210" rx="8.5" ry="11" fill="#FFFFFF"/>
+    <circle cx="307" cy="236" r="4.5" fill="#7CEEFF"/>
+  </g>
+
+  <!-- Cute confident open smile -->
+  <path d="M222 260 C236 286, 276 286, 290 260" fill="none" stroke="#2B0B17" stroke-width="9" stroke-linecap="round"/>
+  <path d="M230 265 C242 280, 270 280, 282 265" fill="#FF94A4" fill-opacity="0.55"/>
+
+  <!-- Tiny floating sparkle dots (playful game-engine polish) -->
+  <circle cx="112" cy="96" r="6" fill="#38D9FF" opacity="0.85"/>
+  <circle cx="404" cy="92" r="5" fill="#FFE066" opacity="0.9"/>
+  <path d="M430 146 L435 136 L440 146 L450 151 L440 156 L435 166 L430 156 L420 151 Z" fill="#38D9FF" opacity="0.82"/>
+</svg>

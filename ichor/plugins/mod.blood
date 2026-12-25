@@ -1,0 +1,58 @@
+// ichor_plugins — Plugin registry matching Bevy's DefaultPlugins / MinimalPlugins.
+
+pub enum Plugin {
+    MinimalPlugins,
+    DefaultPlugins,
+    TimePlugin,
+    InputPlugin,
+    StatePlugin,
+    HierarchyPlugin,
+    PhysicsPlugin,
+    ParticlePlugin,
+    DiagnosticsPlugin,
+    RenderPlugin,
+}
+
+pub fn install(sched: &mut ichor.schedule.Schedule, plugin: Plugin) {
+    match plugin {
+        Plugin.TimePlugin => {
+            sched.add(ichor.schedule.stage_first(), 0, ichor.schedule.BuiltinSystem.TimeTick);
+        },
+        Plugin.InputPlugin => {
+            sched.add(ichor.schedule.stage_pre_update(), 0, ichor.schedule.BuiltinSystem.InputPoll);
+        },
+        Plugin.StatePlugin => {
+            sched.add(ichor.schedule.stage_state_transition(), 0, ichor.schedule.BuiltinSystem.StateApply);
+        },
+        Plugin.PhysicsPlugin => {
+            sched.add(ichor.schedule.stage_fixed_update(), 10, ichor.schedule.BuiltinSystem.PhysicsStep);
+        },
+        Plugin.ParticlePlugin => {
+            sched.add(ichor.schedule.stage_update(), 90, ichor.schedule.BuiltinSystem.ParticlesStep);
+        },
+        Plugin.HierarchyPlugin => {
+            sched.add(ichor.schedule.stage_post_update(), 10, ichor.schedule.BuiltinSystem.HierarchyPropagate);
+        },
+        Plugin.DiagnosticsPlugin => {
+            sched.add(ichor.schedule.stage_last(), 90, ichor.schedule.BuiltinSystem.DiagnosticsUpdate);
+        },
+        Plugin.RenderPlugin => {
+            // Render runs after PostUpdate inside App's render phase.
+        },
+        Plugin.MinimalPlugins => {
+            install(sched, Plugin.TimePlugin);
+            install(sched, Plugin.StatePlugin);
+            install(sched, Plugin.HierarchyPlugin);
+            install(sched, Plugin.DiagnosticsPlugin);
+            sched.add(ichor.schedule.stage_post_update(), 50, ichor.schedule.BuiltinSystem.CommandsFlush);
+            sched.add(ichor.schedule.stage_last(), 10, ichor.schedule.BuiltinSystem.EventsUpdate);
+        },
+        Plugin.DefaultPlugins => {
+            install(sched, Plugin.MinimalPlugins);
+            install(sched, Plugin.InputPlugin);
+            install(sched, Plugin.PhysicsPlugin);
+            install(sched, Plugin.ParticlePlugin);
+            install(sched, Plugin.RenderPlugin);
+        },
+    }
+}
