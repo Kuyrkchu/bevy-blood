@@ -1,0 +1,465 @@
+// BevyBlood Breakout 2D — Classic Arcade Game built on BevyBlood ECS
+// Demonstrates:
+//   - Camera2d + layer-sorted Sprite rects/circles/borders
+//   - StateMachine (0=Title, 1=Playing, 2=Won, 3=GameOver)
+//   - Double-buffered Events (BrickBroken, PaddleBounce)
+//   - Deferred Commands (despawning destroyed bricks safely)
+//   - 2D Particle bursts on brick break
+//   - Procedural AudioEffect tones (SdlAudioHandler vs HeadlessAudioHandler)
+//
+// Usage:
+//   ./build/bin/breakout_2d [--headless] [--autoplay] [--frames N] [--screenshot out.ppm]
+
+mod bevy;
+
+fn st_playing() -> i32 { 0 }
+fn st_won() -> i32 { 1 }
+fn st_gameover() -> i32 { 2 }
+
+fn sys_setup() -> i32 { 1 }
+fn sys_paddle() -> i32 { 2 }
+fn sys_ball() -> i32 { 3 }
+fn sys_hud() -> i32 { 4 }
+
+fn tag_paddle() -> u64 { bevy.ecs.user_tag_bit(0) }
+fn tag_ball() -> u64 { bevy.ecs.user_tag_bit(1) }
+fn tag_brick() -> u64 { bevy.ecs.user_tag_bit(2) }
+fn tag_hud_score() -> u64 { bevy.ecs.user_tag_bit(3) }
+fn tag_hud_state() -> u64 { bevy.ecs.user_tag_bit(4) }
+
+fn ev_brick_break() -> i32 { 201 }
+fn ev_paddle_hit() -> i32 { 202 }
+
+fn spawn_burst_2d(world: &mut bevy.ecs.World, x: f32, y: f32, col: &bevy.math.Color) {
+    let mut i: i32 = 0;
+    while i < 8 {
+        let ang = (i as f32) * 0.785398 + world.rand_f32() * 0.4;
+        let spd = 65.0 + world.rand_f32() * 110.0;
+        let p = world.spawn_entity();
+        world.insert_transform(&p, bevy.ecs.Transform.from_xyz(x, y, 0.0));
+        world.insert_velocity(
+            &p,
+            bevy.ecs.Velocity.new(
+                bevy.math.Vec3.new(bevy.ffi.cosf(ang) * spd, bevy.ffi.sinf(ang) * spd, 0.0),
+                bevy.math.Vec3.zero(),
+            ),
+        );
+        world.insert_particle(
+            &p,
+            bevy.ecs.Particle.new(
+                bevy.math.Color.rgba(col.r, col.g, col.b, 1.0),
+                bevy.math.Color.rgba(1.0, 1.0, 1.0, 0.0),
+                0.42,
+                3.5,
+                true,
+            ),
+        );
+        i += 1;
+    }
+}
+
+fn setup_breakout(world: &mut bevy.ecs.World) {
+    let top = bevy.math.Color.from_hex(0x0A1024);
+    let bot = bevy.math.Color.from_hex(0x162448);
+    world.clear_color = bevy.window.ClearColor.sky(&top, &bot, &top);
+    world.score = 0;
+    world.lives = 3;
+    world.state = bevy.state.StateMachine.new(st_playing());
+
+    // Arena walls (visual framing sprites)
+    let wall_col = bevy.math.Color.from_hex(0x2E4B78);
+    let top_wall = world.spawn_entity();
+    world.insert_transform(&top_wall, bevy.ecs.Transform.from_xyz(320.0, 42.0, 0.0));
+    world.insert_sprite(&top_wall, bevy.ecs.Sprite.rect(620.0, 6.0, wall_col, 0));
+
+    let left_wall = world.spawn_entity();
+    world.insert_transform(&left_wall, bevy.ecs.Transform.from_xyz(10.0, 200.0, 0.0));
+    world.insert_sprite(&left_wall, bevy.ecs.Sprite.rect(6.0, 320.0, bevy.math.Color.from_hex(0x2E4B78), 0));
+
+    let right_wall = world.spawn_entity();
+    world.insert_transform(&right_wall, bevy.ecs.Transform.from_xyz(630.0, 200.0, 0.0));
+    world.insert_sprite(&right_wall, bevy.ecs.Sprite.rect(6.0, 320.0, bevy.math.Color.from_hex(0x2E4B78), 0));
+
+    // Paddle
+    let paddle = world.spawn_entity();
+    world.insert_name(&paddle, "Paddle");
+    world.insert_transform(&paddle, bevy.ecs.Transform.from_xyz(320.0, 322.0, 0.0));
+    let p_sp = bevy.ecs.Sprite.rect(92.0, 14.0, bevy.math.Color.from_hex(0x38D9FF), 5);
+    world.insert_sprite(&paddle, p_sp.with_border(bevy.math.Color.white()));
+    world.add_mask(&paddle, tag_paddle());
+
+    // Ball
+    let ball = world.spawn_entity();
+    world.insert_name(&ball, "Ball");
+    world.insert_transform(&ball, bevy.ecs.Transform.from_xyz(320.0, 275.0, 0.0));
+    world.insert_velocity(&ball, bevy.ecs.Velocity.new(bevy.math.Vec3.new(175.0, -215.0, 0.0), bevy.math.Vec3.zero()));
+    world.insert_sprite(&ball, bevy.ecs.Sprite.circle(14.0, bevy.math.Color.from_hex(0xFFE066), 6));
+    world.add_mask(&ball, tag_ball());
+
+    // 5 x 10 rainbow brick grid
+    let cols: i32 = 10;
+    let rows: i32 = 5;
+    let bw: f32 = 54.0;
+    let bh: f32 = 18.0;
+    let gap: f32 = 5.0;
+    let start_x: f32 = 54.0;
+    let start_y: f32 = 72.0;
+
+    let mut r: i32 = 0;
+    while r < rows {
+        let hex: u32 = if r == 0 {
+            0xF25F5C
+        } else if r == 1 {
+            0xFF9F1C
+        } else if r == 2 {
+            0xFFE066
+        } else if r == 3 {
+            0x2EC4B6
+        } else {
+            0x4EA1F3
+        };
+        let mut c: i32 = 0;
+        while c < cols {
+            let bx = start_x + (c as f32) * (bw + gap);
+            let by = start_y + (r as f32) * (bh + gap);
+            let brick = world.spawn_entity();
+            world.insert_transform(&brick, bevy.ecs.Transform.from_xyz(bx, by, 0.0));
+            let bsp = bevy.ecs.Sprite.rect(bw, bh, bevy.math.Color.from_hex(hex), 2);
+            world.insert_sprite(&brick, bsp.with_border(bevy.math.Color.rgba(1.0, 1.0, 1.0, 0.35)));
+            world.add_mask(&brick, tag_brick());
+            world.user_i64[brick.index as usize] = ((rows - r) * 100) as i64;
+            c += 1;
+        }
+        r += 1;
+    }
+
+    // HUD Header
+    let bar = world.spawn_entity();
+    world.insert_ui_rect(
+        &bar,
+        bevy.ecs.UiRect.new(
+            8.0, 6.0, 624.0, 28.0,
+            bevy.math.Color.rgba(0.05, 0.09, 0.17, 0.85),
+            bevy.math.Color.rgba(0.28, 0.56, 0.92, 0.8),
+            10,
+        ),
+    );
+
+    let title = world.spawn_entity();
+    world.insert_text(&title, bevy.ecs.TextLabel.new("BEVYBLOOD BREAKOUT 2D", 18, 16, bevy.math.Color.from_hex(0x88D8FF), 1));
+
+    let hs = world.spawn_entity();
+    world.insert_text(&hs, bevy.ecs.TextLabel.new("SCORE: 0", 240, 16, bevy.math.Color.from_hex(0xFFE066), 1));
+    world.add_mask(&hs, tag_hud_score());
+
+    let hst = world.spawn_entity();
+    world.insert_text(&hst, bevy.ecs.TextLabel.new("LIVES: 3  PLAYING", 460, 16, bevy.math.Color.from_hex(0xDCE8FF), 1));
+    world.add_mask(&hst, tag_hud_state());
+}
+
+fn paddle_system(world: &mut bevy.ecs.World) {
+    if !world.state.in_state(st_playing()) {
+        if world.input.just_pressed(bevy.input.key_space()) {
+            // Reset
+            world.score = 0;
+            world.lives = 3;
+            world.state.queue_next(st_playing());
+        }
+        return;
+    }
+    let dt = world.time.delta_secs;
+    let paddles = world.query(&bevy.ecs.QueryFilter.with(tag_paddle()));
+    if paddles.len() == 0 { return; }
+    let pi = paddles[0].index as usize;
+    let mut dir: f32 = 0.0;
+    if world.input.pressed(bevy.input.key_a()) || world.input.pressed(bevy.input.key_left()) {
+        dir = dir - 1.0;
+    }
+    if world.input.pressed(bevy.input.key_d()) || world.input.pressed(bevy.input.key_right()) {
+        dir = dir + 1.0;
+    }
+
+    // Optional AI autoplay flag stored in world.aux_i64
+    if world.aux_i64 == 1 {
+        let balls = world.query(&bevy.ecs.QueryFilter.with(tag_ball()));
+        if balls.len() > 0 {
+            let bx = world.transforms[balls[0].index as usize].translation.x;
+            let px = world.transforms[pi].translation.x;
+            if bx < px - 6.0 { dir = -1.0; } else if bx > px + 6.0 { dir = 1.0; }
+        }
+    }
+
+    let nx = world.transforms[pi].translation.x + dir * 360.0 * dt;
+    world.transforms[pi].translation.x = bevy.math.clamp_f32(nx, 60.0, 580.0);
+}
+
+fn ball_system(world: &mut bevy.ecs.World) / {bevy.effects.AudioEffect} {
+    if !world.state.in_state(st_playing()) { return; }
+    let balls = world.query(&bevy.ecs.QueryFilter.with(tag_ball()));
+    let paddles = world.query(&bevy.ecs.QueryFilter.with(tag_paddle()));
+    let bricks = world.query(&bevy.ecs.QueryFilter.with(tag_brick()));
+    if balls.len() == 0 { return; }
+
+    let bi = balls[0].index as usize;
+    let mut bx = world.transforms[bi].translation.x;
+    let mut by = world.transforms[bi].translation.y;
+    let mut vx = world.velocities[bi].linear.x;
+    let mut vy = world.velocities[bi].linear.y;
+
+    // Arena bounds
+    if bx < 20.0 { bx = 20.0; vx = bevy.math.abs_f32(vx); bevy.audio.play_bounce(); }
+    if bx > 620.0 { bx = 620.0; vx = -bevy.math.abs_f32(vx); bevy.audio.play_bounce(); }
+    if by < 52.0 { by = 52.0; vy = bevy.math.abs_f32(vy); bevy.audio.play_bounce(); }
+
+    // Paddle bounce
+    if paddles.len() > 0 {
+        let pi = paddles[0].index as usize;
+        let px = world.transforms[pi].translation.x;
+        let py = world.transforms[pi].translation.y;
+        let pa = bevy.math.Aabb2d.from_center_half(&bevy.math.Vec2.new(px, py), &bevy.math.Vec2.new(46.0, 7.0));
+        let ba = bevy.math.Aabb2d.from_center_half(&bevy.math.Vec2.new(bx, by), &bevy.math.Vec2.new(7.0, 7.0));
+        if ba.intersects(&pa) && vy > 0.0 {
+            let hit_offset = (bx - px) / 46.0;
+            vx = hit_offset * 240.0;
+            vy = -bevy.math.abs_f32(vy);
+            by = py - 15.0;
+            let pe = bevy.ecs.Entity.new(paddles[0].index, paddles[0].generation);
+            world.events.send(ev_paddle_hit(), pe, 0, 0, bx, by);
+            bevy.audio.play_paddle_hit();
+        }
+    }
+
+    // Brick collisions (uses deferred Commands.despawn!)
+    let ba2 = bevy.math.Aabb2d.from_center_half(&bevy.math.Vec2.new(bx, by), &bevy.math.Vec2.new(7.0, 7.0));
+    let mut hit_any = false;
+    let mut remaining = bricks.len();
+    let mut ki: usize = 0;
+    while ki < bricks.len() && !hit_any {
+        let br = &bricks[ki];
+        let bri = br.index as usize;
+        let brx = world.transforms[bri].translation.x;
+        let bry = world.transforms[bri].translation.y;
+        let bra = bevy.math.Aabb2d.from_center_half(&bevy.math.Vec2.new(brx, bry), &bevy.math.Vec2.new(27.0, 9.0));
+        if ba2.intersects(&bra) {
+            hit_any = true;
+            vy = -vy;
+            let pts = world.user_i64[bri];
+            world.score += pts;
+            let bc = bevy.math.Color.rgba(
+                world.sprites[bri].color.r,
+                world.sprites[bri].color.g,
+                world.sprites[bri].color.b,
+                1.0,
+            );
+            spawn_burst_2d(world, brx, bry, &bc);
+            let e_copy = bevy.ecs.Entity.new(br.index, br.generation);
+            world.commands.despawn(bevy.ecs.Entity.new(br.index, br.generation));
+            world.events.send(ev_brick_break(), e_copy, pts, 0, brx, bry);
+            bevy.audio.play_brick_break((world.score / 100) as i32);
+            if remaining > 0 { remaining -= 1; }
+        }
+        ki += 1;
+    }
+
+    if remaining == 0 {
+        world.state.queue_next(st_won());
+        bevy.audio.play_win_chord();
+    }
+
+    // Bottom miss
+    if by > 358.0 {
+        world.lives -= 1;
+        bevy.audio.play_lose();
+        if world.lives <= 0 {
+            world.state.queue_next(st_gameover());
+        } else {
+            bx = 320.0;
+            by = 275.0;
+            vx = 175.0;
+            vy = -215.0;
+        }
+    }
+
+    world.transforms[bi].translation.x = bx;
+    world.transforms[bi].translation.y = by;
+    world.velocities[bi].linear.x = vx;
+    world.velocities[bi].linear.y = vy;
+}
+
+fn hud_system(world: &mut bevy.ecs.World) {
+    let mut s1 = String.new();
+    s1.push_str("SCORE: ");
+    s1.push_str(i64_to_string(world.score));
+    let q1 = world.query(&bevy.ecs.QueryFilter.with(tag_hud_score()));
+    if q1.len() > 0 { world.texts[q1[0].index as usize].text = s1; }
+
+    let mut s2 = String.new();
+    s2.push_str("LIVES: ");
+    s2.push_str(i64_to_string(world.lives as i64));
+    if world.state.in_state(st_won()) {
+        s2.push_str("  YOU WON!");
+    } else if world.state.in_state(st_gameover()) {
+        s2.push_str("  GAME OVER");
+    } else {
+        s2.push_str("  PLAYING");
+    }
+    let q2 = world.query(&bevy.ecs.QueryFilter.with(tag_hud_state()));
+    if q2.len() > 0 { world.texts[q2[0].index as usize].text = s2; }
+}
+
+deep handler LocalVirtualClock for bevy.effects.TimeEffect {
+    let mut current_ns: u64;
+    let step_ns: u64;
+    return(x) { x }
+    op now_ns() {
+        let t = current_ns;
+        current_ns = current_ns + step_ns;
+        resume(t)
+    }
+}
+
+deep handler LocalRealClock for bevy.effects.TimeEffect {
+    return(x) { x }
+    op now_ns() { resume(bevy.ffi.time_ns()) }
+}
+
+deep handler LocalSilentLogger for bevy.effects.LogEffect {
+    let mut count: i64;
+    return(x) { x }
+    op log_entry(level, code) { count += 1; resume(()) }
+}
+
+deep handler LocalConsoleLogger for bevy.effects.LogEffect {
+    let mut count: i64;
+    return(x) { x }
+    op log_entry(level, code) {
+        count += 1;
+        print_str("[Breakout2D LOG #");
+        print_i64(count);
+        print_str("] code=");
+        println_i64(code);
+        resume(())
+    }
+}
+
+deep handler LocalHeadlessAudio for bevy.effects.AudioEffect {
+    let mut played: i64;
+    return(x) { x }
+    op play_tone(freq_hz, duration_ms, volume) { played += 1; resume(()) }
+}
+
+deep handler LocalSdlAudio for bevy.effects.AudioEffect {
+    let mut played: i64;
+    return(x) { x }
+    op play_tone(freq_hz, duration_ms, volume) {
+        played += 1;
+        bevy.ffi.audio_tone(freq_hz, duration_ms, volume);
+        resume(())
+    }
+}
+
+deep handler BreakoutSystems for bevy.schedule.CustomSystemEffect {
+    return(x) { x }
+    op run_system(id, world_ptr) {
+        let w: &mut bevy.ecs.World = @unsafe { &mut *(world_ptr as *mut bevy.ecs.World) };
+        if id == sys_setup() {
+            setup_breakout(w);
+        } else if id == sys_paddle() {
+            paddle_system(w);
+        } else if id == sys_ball() {
+            with LocalHeadlessAudio { played: 0 } handle {
+                ball_system(w);
+            };
+        } else if id == sys_hud() {
+            hud_system(w);
+        }
+        resume(())
+    }
+}
+
+deep handler BreakoutLiveSystems for bevy.schedule.CustomSystemEffect {
+    return(x) { x }
+    op run_system(id, world_ptr) {
+        let w: &mut bevy.ecs.World = @unsafe { &mut *(world_ptr as *mut bevy.ecs.World) };
+        if id == sys_setup() {
+            setup_breakout(w);
+        } else if id == sys_paddle() {
+            paddle_system(w);
+        } else if id == sys_ball() {
+            with LocalSdlAudio { played: 0 } handle {
+                ball_system(w);
+            };
+        } else if id == sys_hud() {
+            hud_system(w);
+        }
+        resume(())
+    }
+}
+
+fn parse_i64_arg(s: &str) -> i64 {
+    let bytes = s.as_bytes();
+    let mut v: i64 = 0;
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b >= 48 && b <= 57 { v = v * 10 + (b - 48) as i64; }
+        i += 1;
+    }
+    v
+}
+
+fn main() -> i32 {
+    let mut app = bevy.app.App.new();
+    app.add_plugins(bevy.plugins.Plugin.DefaultPlugins);
+    app.world.window.set_title("BevyBlood 0.1 — Breakout 2D (written in Blood)");
+    app.world.window.width = 640;
+    app.world.window.height = 360;
+    app.world.window.scale = 2;
+    app.world.gravity = 0.0;
+
+    let argc = args_count();
+    let mut i: i32 = 1;
+    while i < argc {
+        let arg = args_get(i);
+        if str_eq(arg, "--headless") {
+            app.world.window.headless = true;
+            app.world.window.audio_enabled = false;
+        } else if str_eq(arg, "--autoplay") {
+            app.world.aux_i64 = 1;
+        } else if str_eq(arg, "--frames") && i + 1 < argc {
+            i += 1;
+            app.world.window.max_frames = parse_i64_arg(args_get(i)) as u64;
+        } else if str_eq(arg, "--screenshot") && i + 1 < argc {
+            i += 1;
+            app.world.window.set_screenshot(args_get(i));
+        }
+        i += 1;
+    }
+
+    app.add_system(bevy.schedule.stage_startup(), 0, sys_setup());
+    app.add_system(bevy.schedule.stage_update(), 10, sys_paddle());
+    app.add_system(bevy.schedule.stage_update(), 20, sys_ball());
+    app.add_system(bevy.schedule.stage_update(), 95, sys_hud());
+
+    if app.world.window.headless {
+        with LocalVirtualClock { current_ns: 1000000000, step_ns: 16666667 } handle {
+            with LocalSilentLogger { count: 0 } handle {
+                with BreakoutSystems {} handle {
+                    app.run();
+                };
+            };
+        };
+    } else {
+        with LocalRealClock {} handle {
+            with LocalConsoleLogger { count: 0 } handle {
+                with BreakoutLiveSystems {} handle {
+                    app.run();
+                };
+            };
+        };
+    }
+
+    print_str("[Breakout2D] Final score=");
+    println_i64(app.world.score);
+    0
+}

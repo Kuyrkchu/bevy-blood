@@ -1,0 +1,140 @@
+// bevy_gizmos — Built-in immediate-mode 3D debug gizmos (axes, AABBs,
+// bounding spheres, velocity vectors, orbit rings, raycast beams).
+// Zero external crates required — renders depth-tested inside Framebuffer.
+
+pub struct GizmoLine {
+    pub a: bevy.math.Vec3,
+    pub b: bevy.math.Vec3,
+    pub color: u32,
+    pub alpha: f32,
+}
+
+impl GizmoLine {
+    pub fn new(a: bevy.math.Vec3, b: bevy.math.Vec3, color: u32, alpha: f32) -> GizmoLine {
+        GizmoLine { a: a, b: b, color: color, alpha: alpha }
+    }
+}
+
+pub struct GizmoBuffer {
+    pub lines: Vec<GizmoLine>,
+    pub enabled: bool,
+}
+
+impl GizmoBuffer {
+    pub fn new() -> GizmoBuffer {
+        GizmoBuffer { lines: Vec.new(), enabled: false }
+    }
+
+    pub fn clear(self: &mut GizmoBuffer) {
+        self.lines = Vec.new();
+    }
+
+    pub fn line(self: &mut GizmoBuffer, a: &bevy.math.Vec3, b: &bevy.math.Vec3, color: u32, alpha: f32) {
+        self.lines.push(GizmoLine.new(
+            bevy.math.Vec3.new(a.x, a.y, a.z),
+            bevy.math.Vec3.new(b.x, b.y, b.z),
+            color,
+            alpha,
+        ));
+    }
+
+    pub fn axes(self: &mut GizmoBuffer, model: &bevy.math.Mat4, len: f32) {
+        let o = model.transform_point(&bevy.math.Vec3.zero());
+        let ax = model.transform_point(&bevy.math.Vec3.new(len, 0.0, 0.0));
+        let ay = model.transform_point(&bevy.math.Vec3.new(0.0, len, 0.0));
+        let az = model.transform_point(&bevy.math.Vec3.new(0.0, 0.0, len));
+        self.line(&o, &ax, 0xFFFF4D5A, 0.95);
+        self.line(&o, &ay, 0xFF42E87A, 0.95);
+        self.line(&o, &az, 0xFF45A7FF, 0.95);
+    }
+
+    pub fn arrow(self: &mut GizmoBuffer, origin: &bevy.math.Vec3, vec: &bevy.math.Vec3, color: u32) {
+        let tip = origin.add(vec);
+        self.line(origin, &tip, color, 0.95);
+        let len = vec.length();
+        if len > 0.08 {
+            let dir = vec.scale(1.0 / len);
+            let up = if bevy.math.abs_f32(dir.y) < 0.9 { bevy.math.Vec3.unit_y() } else { bevy.math.Vec3.unit_x() };
+            let side = dir.cross(&up).normalize().scale(len * 0.14);
+            let back = dir.scale(-len * 0.22);
+            let h1 = tip.add(&back).add(&side);
+            let h2 = tip.add(&back).sub(&side);
+            self.line(&tip, &h1, color, 0.95);
+            self.line(&tip, &h2, color, 0.95);
+        }
+    }
+
+    pub fn circle_xz(self: &mut GizmoBuffer, center: &bevy.math.Vec3, radius: f32, segs: i32, color: u32, alpha: f32) {
+        let tau = bevy.math.tau();
+        let mut i: i32 = 0;
+        while i < segs {
+            let a0 = (i as f32) / (segs as f32) * tau;
+            let a1 = ((i + 1) as f32) / (segs as f32) * tau;
+            let p0 = bevy.math.Vec3.new(center.x + bevy.ffi.cosf(a0) * radius, center.y, center.z + bevy.ffi.sinf(a0) * radius);
+            let p1 = bevy.math.Vec3.new(center.x + bevy.ffi.cosf(a1) * radius, center.y, center.z + bevy.ffi.sinf(a1) * radius);
+            self.line(&p0, &p1, color, alpha);
+            i += 1;
+        }
+    }
+
+    pub fn sphere_wire(self: &mut GizmoBuffer, center: &bevy.math.Vec3, radius: f32, segs: i32, color: u32) {
+        let tau = bevy.math.tau();
+        let mut i: i32 = 0;
+        while i < segs {
+            let a0 = (i as f32) / (segs as f32) * tau;
+            let a1 = ((i + 1) as f32) / (segs as f32) * tau;
+            let c0 = bevy.ffi.cosf(a0) * radius;
+            let s0 = bevy.ffi.sinf(a0) * radius;
+            let c1 = bevy.ffi.cosf(a1) * radius;
+            let s1 = bevy.ffi.sinf(a1) * radius;
+            // XZ equator
+            self.line(
+                &bevy.math.Vec3.new(center.x + c0, center.y, center.z + s0),
+                &bevy.math.Vec3.new(center.x + c1, center.y, center.z + s1),
+                color, 0.85,
+            );
+            // XY ring
+            self.line(
+                &bevy.math.Vec3.new(center.x + c0, center.y + s0, center.z),
+                &bevy.math.Vec3.new(center.x + c1, center.y + s1, center.z),
+                color, 0.65,
+            );
+            // YZ ring
+            self.line(
+                &bevy.math.Vec3.new(center.x, center.y + c0, center.z + s0),
+                &bevy.math.Vec3.new(center.x, center.y + c1, center.z + s1),
+                color, 0.65,
+            );
+            i += 1;
+        }
+    }
+
+    pub fn aabb(self: &mut GizmoBuffer, bx: &bevy.math.Aabb3d, color: u32) {
+        let x0 = bx.min.x; let y0 = bx.min.y; let z0 = bx.min.z;
+        let x1 = bx.max.x; let y1 = bx.max.y; let z1 = bx.max.z;
+        let c000 = bevy.math.Vec3.new(x0, y0, z0);
+        let c100 = bevy.math.Vec3.new(x1, y0, z0);
+        let c110 = bevy.math.Vec3.new(x1, y1, z0);
+        let c010 = bevy.math.Vec3.new(x0, y1, z0);
+        let c001 = bevy.math.Vec3.new(x0, y0, z1);
+        let c101 = bevy.math.Vec3.new(x1, y0, z1);
+        let c111 = bevy.math.Vec3.new(x1, y1, z1);
+        let c011 = bevy.math.Vec3.new(x0, y1, z1);
+        self.line(&c000, &c100, color, 0.85);
+        self.line(&c100, &c110, color, 0.85);
+        self.line(&c110, &c010, color, 0.85);
+        self.line(&c010, &c000, color, 0.85);
+        self.line(&c001, &c101, color, 0.85);
+        self.line(&c101, &c111, color, 0.85);
+        self.line(&c111, &c011, color, 0.85);
+        self.line(&c011, &c001, color, 0.85);
+        self.line(&c000, &c001, color, 0.85);
+        self.line(&c100, &c101, color, 0.85);
+        self.line(&c110, &c111, color, 0.85);
+        self.line(&c010, &c011, color, 0.85);
+    }
+
+    pub fn line_count(self: &GizmoBuffer) -> usize {
+        self.lines.len()
+    }
+}

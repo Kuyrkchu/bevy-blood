@@ -1,0 +1,25 @@
+// BevyBlood — A Bevy Engine clone written in Blood (jkindrix/blood).
+// Root module exporting all engine subsystems.
+
+pub mod ffi;
+pub mod math;
+pub mod effects;
+pub mod log;
+pub mod time;
+pub mod input;
+pub mod window;
+pub mod state;
+pub mod diagnostics;
+pub mod asset;
+pub mod ecs;
+pub mod hierarchy;
+pub mod physics;
+pub mod render;
+pub mod gizmos;
+pub mod replay;
+pub mod scene;
+pub mod inspector;
+pub mod audio;
+pub mod schedule;
+pub mod plugins;
+pub mod app;

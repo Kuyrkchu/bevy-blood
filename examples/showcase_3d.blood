@@ -1,0 +1,548 @@
+// BevyBlood Showcase 3D — Flagship Engine Demo
+// Demonstrates:
+//   - DefaultPlugins + Startup/Update/FixedUpdate/PostUpdate schedule
+//   - Procedural Assets (Cuboid, Plane, Sphere, Torus, Cylinder, Pyramid)
+//   - PBR-lite shading (DirectionalLight + orbiting PointLights + hemisphere ambient + fog)
+//   - 3-level Parent -> Child -> Grandchild Transform/GlobalTransform hierarchy
+//   - FixedUpdate RigidBody gravity & bounce physics
+//   - 3D Particle emitter fountain
+//   - Interactive orbit camera & live HUD diagnostics panel
+//   - Blood algebraic effects (LogEffect, TimeEffect, AudioEffect, CustomSystemEffect)
+//
+// Usage:
+//   ./build/bin/showcase_3d [--headless] [--frames N] [--screenshot out.ppm]
+
+mod bevy;
+
+fn sys_id_setup() -> i32 { 1 }
+fn sys_id_camera_controls() -> i32 { 2 }
+fn sys_id_update_hud() -> i32 { 3 }
+fn sys_id_keep_ball_alive() -> i32 { 4 }
+fn sys_id_gizmos() -> i32 { 5 }
+
+fn tag_camera() -> u64 { bevy.ecs.user_tag_bit(0) }
+fn tag_hud_fps() -> u64 { bevy.ecs.user_tag_bit(1) }
+fn tag_hud_stats() -> u64 { bevy.ecs.user_tag_bit(2) }
+fn tag_hud_tris() -> u64 { bevy.ecs.user_tag_bit(3) }
+fn tag_light_orbit() -> u64 { bevy.ecs.user_tag_bit(4) }
+fn tag_bounce_ball() -> u64 { bevy.ecs.user_tag_bit(5) }
+fn tag_planet_pivot() -> u64 { bevy.ecs.user_tag_bit(6) }
+
+fn setup_scene(world: &mut bevy.ecs.World) {
+    // Rich twilight studio atmosphere
+    let sky_top = bevy.math.Color.from_hex(0x090F22);
+    let sky_bot = bevy.math.Color.from_hex(0x213660);
+    let fog_col = bevy.math.Color.from_hex(0x162442);
+    world.clear_color = bevy.window.ClearColor.sky(&sky_top, &sky_bot, &fog_col);
+    world.ground_y = 0.0;
+    world.cam_yaw = 0.62;
+    world.cam_pitch = 0.40;
+    world.cam_dist = 11.8;
+
+    // Register procedural meshes
+    let m_floor = world.assets.add_mesh(bevy.asset.Mesh.plane(16.0, 16));
+    let m_cube = world.assets.add_mesh(bevy.asset.Mesh.cuboid(1.3, 1.3, 1.3));
+    let m_ped = world.assets.add_mesh(bevy.asset.Mesh.cuboid(2.4, 0.55, 2.4));
+    let m_sphere = world.assets.add_mesh(bevy.asset.Mesh.sphere(0.65, 10, 14));
+    let m_small_sphere = world.assets.add_mesh(bevy.asset.Mesh.sphere(0.32, 8, 12));
+    let m_sat = world.assets.add_mesh(bevy.asset.Mesh.cuboid(0.28, 0.28, 0.50));
+    let m_torus = world.assets.add_mesh(bevy.asset.Mesh.torus(1.45, 0.16, 20, 10));
+    let m_cyl = world.assets.add_mesh(bevy.asset.Mesh.cylinder(0.45, 2.2, 14));
+    let m_pyr = world.assets.add_mesh(bevy.asset.Mesh.pyramid(1.25, 1.8));
+    let m_lamp = world.assets.add_mesh(bevy.asset.Mesh.sphere(0.22, 6, 8));
+
+    // Register materials
+    let mat_floor = world.assets.add_material(bevy.asset.Material.checkered(
+        &bevy.math.Color.from_hex(0x1C2840),
+        &bevy.math.Color.from_hex(0x2A3D63),
+        1.0,
+    ));
+    let mat_ped = world.assets.add_material(bevy.asset.Material.pbr(&bevy.math.Color.from_hex(0x36496E), 0.45, 32.0));
+    let mat_hero = world.assets.add_material(bevy.asset.Material.pbr(&bevy.math.Color.from_hex(0x3898FF), 0.85, 48.0));
+    let mat_gold = world.assets.add_material(bevy.asset.Material.pbr(&bevy.math.Color.from_hex(0xF7B733), 0.92, 64.0));
+    let mat_coral = world.assets.add_material(bevy.asset.Material.pbr(&bevy.math.Color.from_hex(0xF25F5C), 0.75, 36.0));
+    let mat_mint = world.assets.add_material(bevy.asset.Material.pbr(&bevy.math.Color.from_hex(0x2EC4B6), 0.70, 32.0));
+    let mat_violet = world.assets.add_material(bevy.asset.Material.pbr(&bevy.math.Color.from_hex(0x9B5DE5), 0.75, 40.0));
+    let mat_silver = world.assets.add_material(bevy.asset.Material.pbr(&bevy.math.Color.from_hex(0xDCE6F5), 0.80, 48.0));
+    let mat_amber_glow = world.assets.add_material(bevy.asset.Material.emissive_mat(
+        &bevy.math.Color.from_hex(0xFFE082),
+        &bevy.math.Color.from_hex(0xFF9F1C),
+    ));
+    let mat_cyan_glow = world.assets.add_material(bevy.asset.Material.emissive_mat(
+        &bevy.math.Color.from_hex(0x88F7FF),
+        &bevy.math.Color.from_hex(0x00C2FF),
+    ));
+
+    // Camera3d
+    let cam = world.spawn_entity();
+    world.insert_name(&cam, "MainCamera3d");
+    world.insert_transform(&cam, bevy.ecs.Transform.from_xyz(6.5, 4.8, 9.0));
+    world.insert_camera3d(&cam, bevy.ecs.Camera3d.look_at(bevy.math.Vec3.new(0.0, 1.5, 0.0), 50.0));
+    world.add_mask(&cam, tag_camera());
+
+    // Sun DirectionalLight
+    let sun = world.spawn_entity();
+    world.insert_name(&sun, "SunLight");
+    world.insert_dir_light(
+        &sun,
+        bevy.ecs.DirectionalLight.new(
+            bevy.math.Vec3.new(-0.55, -0.88, -0.45),
+            bevy.math.Color.from_hex(0xFFF3DC),
+            1.05,
+            0.34,
+        ),
+    );
+
+    // Checkered Ground Plane
+    let floor = world.spawn_entity();
+    world.insert_name(&floor, "GroundPlane");
+    world.insert_transform(&floor, bevy.ecs.Transform.from_xyz(0.0, 0.0, 0.0));
+    world.insert_mesh3d(&floor, bevy.ecs.Mesh3d.new(m_floor, mat_floor, false));
+
+    // Central Pedestal + Hero Cube + Halo Torus
+    let ped = world.spawn_entity();
+    world.insert_name(&ped, "Pedestal");
+    world.insert_transform(&ped, bevy.ecs.Transform.from_xyz(0.0, 0.275, 0.0));
+    world.insert_mesh3d(&ped, bevy.ecs.Mesh3d.new(m_ped, mat_ped, true));
+
+    let hero = world.spawn_entity();
+    world.insert_name(&hero, "HeroCube");
+    world.insert_transform(&hero, bevy.ecs.Transform.from_xyz(0.0, 1.95, 0.0));
+    world.insert_mesh3d(&hero, bevy.ecs.Mesh3d.new(bevy.asset.Handle.new(m_cube.index, m_cube.generation), mat_hero, true));
+    world.insert_animator(&hero, bevy.ecs.Animator.spin(0.55, 0.90, 0.25));
+
+    let halo = world.spawn_entity();
+    world.insert_name(&halo, "HaloTorus");
+    world.insert_transform(&halo, bevy.ecs.Transform.from_xyz(0.0, 1.95, 0.0));
+    world.insert_mesh3d(&halo, bevy.ecs.Mesh3d.new(m_torus, mat_gold, true));
+    world.insert_animator(&halo, bevy.ecs.Animator.spin(0.9, 0.6, 0.45));
+
+    // 3-Level Transform Hierarchy: Pivot -> Planet -> Moon -> Satellite!
+    let pivot = world.spawn_entity();
+    world.insert_name(&pivot, "SolarPivot");
+    world.insert_transform(&pivot, bevy.ecs.Transform.from_xyz(0.0, 2.2, 0.0));
+    world.insert_animator(&pivot, bevy.ecs.Animator.spin(0.0, 0.55, 0.0));
+    world.add_mask(&pivot, tag_planet_pivot());
+
+    let planet = world.spawn_entity();
+    world.insert_name(&planet, "Planet");
+    world.insert_transform(&planet, bevy.ecs.Transform.from_xyz(3.6, 0.0, 0.0));
+    world.insert_parent(&planet, &pivot);
+    world.insert_mesh3d(&planet, bevy.ecs.Mesh3d.new(bevy.asset.Handle.new(m_sphere.index, m_sphere.generation), mat_coral, true));
+    world.insert_animator(&planet, bevy.ecs.Animator.spin(0.0, 1.4, 0.0));
+
+    let moon = world.spawn_entity();
+    world.insert_name(&moon, "Moon");
+    world.insert_transform(&moon, bevy.ecs.Transform.from_xyz(1.35, 0.35, 0.0));
+    world.insert_parent(&moon, &planet);
+    world.insert_mesh3d(&moon, bevy.ecs.Mesh3d.new(m_small_sphere, mat_silver, true));
+    world.insert_animator(&moon, bevy.ecs.Animator.spin(0.0, 2.8, 0.0));
+
+    let sat = world.spawn_entity();
+    world.insert_name(&sat, "Satellite");
+    world.insert_transform(&sat, bevy.ecs.Transform.from_xyz(0.68, 0.0, 0.0));
+    world.insert_parent(&sat, &moon);
+    world.insert_mesh3d(&sat, bevy.ecs.Mesh3d.new(m_sat, mat_cyan_glow, false));
+
+    // Flanking architectural pillars & floating crystal pyramid
+    let p1 = world.spawn_entity();
+    world.insert_name(&p1, "PillarLeft");
+    world.insert_transform(&p1, bevy.ecs.Transform.from_xyz(-3.8, 1.1, -3.2));
+    world.insert_mesh3d(&p1, bevy.ecs.Mesh3d.new(bevy.asset.Handle.new(m_cyl.index, m_cyl.generation), mat_mint, true));
+
+    let p2 = world.spawn_entity();
+    world.insert_name(&p2, "PillarRight");
+    world.insert_transform(&p2, bevy.ecs.Transform.from_xyz(3.8, 1.1, -3.2));
+    world.insert_mesh3d(&p2, bevy.ecs.Mesh3d.new(bevy.asset.Handle.new(m_cyl.index, m_cyl.generation), mat_violet, true));
+
+    let pyr = world.spawn_entity();
+    world.insert_name(&pyr, "CrystalPyramid");
+    world.insert_transform(&pyr, bevy.ecs.Transform.from_xyz(-3.8, 3.3, -3.2));
+    world.insert_mesh3d(&pyr, bevy.ecs.Mesh3d.new(m_pyr, mat_gold, true));
+    world.insert_animator(&pyr, bevy.ecs.Animator.orbit_and_spin(0.0, 0.0, 0.0, 1.1, 0.28, 3.25));
+
+    // Bouncing Physics Sphere (RigidBody + Collider)
+    let ball = world.spawn_entity();
+    world.insert_name(&ball, "PhysicsBall");
+    world.insert_transform(&ball, bevy.ecs.Transform.from_xyz(-2.2, 4.2, 2.2));
+    world.insert_velocity(&ball, bevy.ecs.Velocity.new(bevy.math.Vec3.new(0.0, 0.0, 0.0), bevy.math.Vec3.new(1.2, 0.4, 0.0)));
+    world.insert_rigid_body(&ball, bevy.ecs.RigidBody.dynamic(0.88));
+    world.insert_collider(&ball, bevy.ecs.Collider.sphere(0.65));
+    world.insert_mesh3d(&ball, bevy.ecs.Mesh3d.new(bevy.asset.Handle.new(m_sphere.index, m_sphere.generation), mat_mint, true));
+    world.add_mask(&ball, tag_bounce_ball());
+
+    // Two orbiting dynamic PointLights with glowing marker orbs
+    let l1 = world.spawn_entity();
+    world.insert_name(&l1, "AmberLight");
+    world.insert_transform(&l1, bevy.ecs.Transform.from_xyz(3.2, 3.2, 2.0));
+    world.insert_point_light(&l1, bevy.ecs.PointLight.new(bevy.math.Color.from_hex(0xFFAA33), 2.1, 11.0));
+    world.insert_mesh3d(&l1, bevy.ecs.Mesh3d.new(bevy.asset.Handle.new(m_lamp.index, m_lamp.generation), mat_amber_glow, false));
+    world.insert_animator(&l1, bevy.ecs.Animator.orbit_and_spin(3.2, 0.85, 0.0, 0.0, 0.45, 3.2));
+    world.add_mask(&l1, tag_light_orbit());
+
+    let l2 = world.spawn_entity();
+    world.insert_name(&l2, "CyanLight");
+    world.insert_transform(&l2, bevy.ecs.Transform.from_xyz(-3.2, 2.8, -2.0));
+    world.insert_point_light(&l2, bevy.ecs.PointLight.new(bevy.math.Color.from_hex(0x38D9FF), 1.9, 10.0));
+    world.insert_mesh3d(&l2, bevy.ecs.Mesh3d.new(m_lamp, mat_cyan_glow, false));
+    world.insert_animator(&l2, bevy.ecs.Animator.orbit_and_spin(3.4, -0.75, 3.14159, 0.0, 0.35, 2.8));
+    world.add_mask(&l2, tag_light_orbit());
+
+    // 3D Particle Fountain atop central pedestal
+    let emitter = world.spawn_entity();
+    world.insert_name(&emitter, "FountainEmitter");
+    world.insert_transform(&emitter, bevy.ecs.Transform.from_xyz(0.0, 2.75, 0.0));
+    world.insert_emitter(
+        &emitter,
+        bevy.ecs.ParticleEmitter.new(
+            26.0,
+            4.8,
+            1.4,
+            bevy.math.Color.from_hex(0xFFE066),
+            bevy.math.Color.from_hex(0x38D9FF),
+        ),
+    );
+
+    // HUD Glass Panel + Bitmap Text Labels
+    let panel = world.spawn_entity();
+    world.insert_ui_rect(
+        &panel,
+        bevy.ecs.UiRect.new(
+            12.0,
+            12.0,
+            246.0,
+            78.0,
+            bevy.math.Color.rgba(0.05, 0.09, 0.16, 0.78),
+            bevy.math.Color.rgba(0.32, 0.62, 0.98, 0.88),
+            10,
+        ),
+    );
+
+    let title = world.spawn_entity();
+    world.insert_text(&title, bevy.ecs.TextLabel.new("BEVYBLOOD 0.2  3D SHOWCASE", 22, 22, bevy.math.Color.from_hex(0x88D8FF), 1));
+
+    let hud_fps = world.spawn_entity();
+    world.insert_text(&hud_fps, bevy.ecs.TextLabel.new("FPS: --", 22, 38, bevy.math.Color.from_hex(0xE8F1FF), 1));
+    world.add_mask(&hud_fps, tag_hud_fps());
+
+    let hud_stats = world.spawn_entity();
+    world.insert_text(&hud_stats, bevy.ecs.TextLabel.new("ENT: --", 22, 52, bevy.math.Color.from_hex(0xB8CBE8), 1));
+    world.add_mask(&hud_stats, tag_hud_stats());
+
+    let hud_tris = world.spawn_entity();
+    world.insert_text(&hud_tris, bevy.ecs.TextLabel.new("TRI: --", 22, 66, bevy.math.Color.from_hex(0x98B8E0), 1));
+    world.add_mask(&hud_tris, tag_hud_tris());
+
+    let footer = world.spawn_entity();
+    world.insert_text(
+        &footer,
+        bevy.ecs.TextLabel.new("WASD:CAM  1/2/3:VIEW  I:INSP  V:WIRE  Z:GIZMO  H:SHDW  K:JSON  SPACE:JUMP", 16, world.window.height - 20, bevy.math.Color.rgba(0.82, 0.90, 1.0, 0.82), 1),
+    );
+}
+
+fn camera_controls_system(world: &mut bevy.ecs.World) {
+    let dt = world.time.raw_delta_secs;
+    if world.input.pressed(bevy.input.key_a()) || world.input.pressed(bevy.input.key_left()) {
+        world.cam_yaw = world.cam_yaw - 1.4 * dt;
+    }
+    if world.input.pressed(bevy.input.key_d()) || world.input.pressed(bevy.input.key_right()) {
+        world.cam_yaw = world.cam_yaw + 1.4 * dt;
+    }
+    if world.input.pressed(bevy.input.key_w()) || world.input.pressed(bevy.input.key_up()) {
+        world.cam_dist = bevy.math.clamp_f32(world.cam_dist - 6.0 * dt, 5.0, 22.0);
+    }
+    if world.input.pressed(bevy.input.key_s()) || world.input.pressed(bevy.input.key_down()) {
+        world.cam_dist = bevy.math.clamp_f32(world.cam_dist + 6.0 * dt, 5.0, 22.0);
+    }
+    if world.input.pressed(bevy.input.key_q()) {
+        world.cam_pitch = bevy.math.clamp_f32(world.cam_pitch - 0.9 * dt, 0.12, 1.25);
+    }
+    if world.input.pressed(bevy.input.key_e()) {
+        world.cam_pitch = bevy.math.clamp_f32(world.cam_pitch + 0.9 * dt, 0.12, 1.25);
+    }
+    if world.input.just_pressed(bevy.input.key_g()) {
+        world.show_grid = !world.show_grid;
+    }
+    if world.input.just_pressed(bevy.input.key_l()) {
+        world.lights_enabled = !world.lights_enabled;
+    }
+    if world.input.just_pressed(bevy.input.key_i()) {
+        world.show_inspector = !world.show_inspector;
+    }
+    if world.input.just_pressed(bevy.input.key_v()) {
+        world.show_wireframe = !world.show_wireframe;
+    }
+    if world.input.just_pressed(bevy.input.key_z()) {
+        world.gizmos.enabled = !world.gizmos.enabled;
+    }
+    if world.input.just_pressed(bevy.input.key_h()) {
+        world.show_shadows = !world.show_shadows;
+    }
+    if world.input.just_pressed(bevy.input.key_k()) {
+        let rc = bevy.scene.save_world_json(&*world, "scene_snapshot.json");
+        if rc == 0 {
+            bevy.log.info("Exported scene_snapshot.json");
+        }
+    }
+    if world.input.just_pressed(bevy.input.key_1()) {
+        world.cam_yaw = 0.62;
+        world.cam_pitch = 0.40;
+        world.cam_dist = 11.8;
+    }
+    if world.input.just_pressed(bevy.input.key_2()) {
+        world.cam_yaw = 0.0;
+        world.cam_pitch = 1.18;
+        world.cam_dist = 13.5;
+    }
+    if world.input.just_pressed(bevy.input.key_3()) {
+        world.cam_yaw = 1.15;
+        world.cam_pitch = 0.18;
+        world.cam_dist = 8.4;
+    }
+    if world.input.just_pressed(bevy.input.key_p()) {
+        world.time.toggle_pause();
+    }
+    if world.input.just_pressed(bevy.input.key_r()) {
+        world.cam_yaw = 0.62;
+        world.cam_pitch = 0.40;
+        world.cam_dist = 11.8;
+    }
+    if world.input.just_pressed(bevy.input.key_space()) {
+        let q = bevy.ecs.QueryFilter.with(tag_bounce_ball());
+        let balls = world.query(&q);
+        let mut bi: usize = 0;
+        while bi < balls.len() {
+            let idx = balls[bi].index as usize;
+            world.velocities[idx].linear.y = 8.5;
+            bi += 1;
+        }
+    }
+
+    // Gentle auto-orbit so both live and headless captures showcase motion
+    if !world.time.paused {
+        world.cam_yaw = world.cam_yaw + 0.22 * dt;
+    }
+
+    let cp = bevy.ffi.cosf(world.cam_pitch);
+    let sp = bevy.ffi.sinf(world.cam_pitch);
+    let cy = bevy.ffi.cosf(world.cam_yaw);
+    let sy = bevy.ffi.sinf(world.cam_yaw);
+    let cx = sy * cp * world.cam_dist;
+    let cz = cy * cp * world.cam_dist;
+    let cy_pos = 1.4 + sp * world.cam_dist;
+
+    let q = bevy.ecs.QueryFilter.with(tag_camera());
+    let cams = world.query(&q);
+    if cams.len() > 0 {
+        let ci = cams[0].index as usize;
+        world.transforms[ci].translation = bevy.math.Vec3.new(cx, cy_pos, cz);
+    }
+}
+
+fn keep_ball_alive_system(world: &mut bevy.ecs.World) {
+    let q = bevy.ecs.QueryFilter.with(tag_bounce_ball());
+    let balls = world.query(&q);
+    let mut i: usize = 0;
+    while i < balls.len() {
+        let idx = balls[i].index as usize;
+        if world.transforms[idx].translation.y <= 0.72 && bevy.math.abs_f32(world.velocities[idx].linear.y) < 1.2 {
+            world.velocities[idx].linear.y = 7.4;
+        }
+        i += 1;
+    }
+}
+
+fn gizmos_system(world: &mut bevy.ecs.World) {
+    if !world.gizmos.enabled {
+        return;
+    }
+    // Solar orbit ring & pedestal AABB
+    world.gizmos.circle_xz(&bevy.math.Vec3.new(0.0, 2.2, 0.0), 3.6, 40, 0xFF56C2FF, 0.55);
+    let ped_box = bevy.math.Aabb3d.from_center_half(&bevy.math.Vec3.new(0.0, 0.275, 0.0), &bevy.math.Vec3.new(1.24, 0.30, 1.24));
+    world.gizmos.aabb(&ped_box, 0xFF42E87A);
+
+    // Local transform axes on hero/hierarchy meshes
+    let n = world.alive.len();
+    let gt_bit = bevy.ecs.comp_global_transform();
+    let m_bit = bevy.ecs.comp_mesh3d() | gt_bit;
+    let mut i: usize = 0;
+    while i < n {
+        if world.alive[i] && (world.masks[i] & m_bit) == m_bit {
+            if world.meshes[i].cast_shadow {
+                let m = world.global_transforms[i].matrix.clone_m();
+                world.gizmos.axes(&m, 1.05);
+            }
+        }
+        i += 1;
+    }
+
+    // Bounding sphere + live velocity vector on bouncing physics ball
+    let balls = world.query(&bevy.ecs.QueryFilter.with(tag_bounce_ball()));
+    let mut bi: usize = 0;
+    while bi < balls.len() {
+        let idx = balls[bi].index as usize;
+        let center = world.global_transforms[idx].translation();
+        world.gizmos.sphere_wire(&center, 0.72, 20, 0xFFFFE066);
+        let vel = world.velocities[idx].linear.scale(0.28);
+        world.gizmos.arrow(&center, &vel, 0xFFFF6B6B);
+        bi += 1;
+    }
+}
+
+fn update_hud_system(world: &mut bevy.ecs.World) {
+    let fps_i = (world.diagnostics.fps + 0.5) as i64;
+    let ent_i = world.entity_count() as i64;
+    let part_i = world.diagnostics.particles_active as i64;
+    let tris_i = world.diagnostics.triangles_drawn as i64;
+    let dc_i = world.diagnostics.draw_calls as i64;
+
+    let mut s1 = String.new();
+    s1.push_str("FPS: ");
+    s1.push_str(i64_to_string(fps_i));
+    s1.push_str("   FRAME: ");
+    s1.push_str(i64_to_string(world.time.frame_count as i64));
+
+    let mut s2 = String.new();
+    s2.push_str("ENTITIES: ");
+    s2.push_str(i64_to_string(ent_i));
+    s2.push_str("  PART: ");
+    s2.push_str(i64_to_string(part_i));
+
+    let mut s3 = String.new();
+    s3.push_str("TRIS: ");
+    s3.push_str(i64_to_string(tris_i));
+    s3.push_str("  DRAWS: ");
+    s3.push_str(i64_to_string(dc_i));
+
+    let q1 = world.query(&bevy.ecs.QueryFilter.with(tag_hud_fps()));
+    if q1.len() > 0 { world.texts[q1[0].index as usize].text = s1; }
+    let q2 = world.query(&bevy.ecs.QueryFilter.with(tag_hud_stats()));
+    if q2.len() > 0 { world.texts[q2[0].index as usize].text = s2; }
+    let q3 = world.query(&bevy.ecs.QueryFilter.with(tag_hud_tris()));
+    if q3.len() > 0 { world.texts[q3[0].index as usize].text = s3; }
+}
+
+
+deep handler LocalVirtualClock for bevy.effects.TimeEffect {
+    let mut current_ns: u64;
+    let step_ns: u64;
+    return(x) { x }
+    op now_ns() {
+        let t = current_ns;
+        current_ns = current_ns + step_ns;
+        resume(t)
+    }
+}
+deep handler LocalRealClock for bevy.effects.TimeEffect {
+    return(x) { x }
+    op now_ns() { resume(bevy.ffi.time_ns()) }
+}
+deep handler LocalConsoleLogger for bevy.effects.LogEffect {
+    let mut count: i64;
+    return(x) { x }
+    op log_entry(level, code) {
+        count += 1;
+        print_str("[BevyBlood LOG #");
+        print_i64(count);
+        print_str("] code=");
+        println_i64(code);
+        resume(())
+    }
+}
+
+deep handler ShowcaseSystems for bevy.schedule.CustomSystemEffect {
+    return(x) { x }
+    op run_system(id, world_ptr) {
+        let w: &mut bevy.ecs.World = @unsafe { &mut *(world_ptr as *mut bevy.ecs.World) };
+        if id == sys_id_setup() {
+            setup_scene(w);
+        } else if id == sys_id_camera_controls() {
+            camera_controls_system(w);
+        } else if id == sys_id_keep_ball_alive() {
+            keep_ball_alive_system(w);
+        } else if id == sys_id_gizmos() {
+            gizmos_system(w);
+        } else if id == sys_id_update_hud() {
+            update_hud_system(w);
+        }
+        resume(())
+    }
+}
+
+fn parse_i64_arg(s: &str) -> i64 {
+    let bytes = s.as_bytes();
+    let mut v: i64 = 0;
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b >= 48 && b <= 57 {
+            v = v * 10 + (b - 48) as i64;
+        }
+        i += 1;
+    }
+    v
+}
+
+fn main() -> i32 {
+    let mut app = bevy.app.App.new();
+    app.add_plugins(bevy.plugins.Plugin.DefaultPlugins);
+    app.world.window.set_title("BevyBlood 0.1 — 3D Showcase (written in Blood)");
+    app.world.window.width = 640;
+    app.world.window.height = 360;
+    app.world.window.scale = 2;
+
+    let argc = args_count();
+    let mut i: i32 = 1;
+    while i < argc {
+        let arg = args_get(i);
+        if str_eq(arg, "--headless") {
+            app.world.window.headless = true;
+            app.world.window.audio_enabled = false;
+        } else if str_eq(arg, "--frames") && i + 1 < argc {
+            i += 1;
+            app.world.window.max_frames = parse_i64_arg(args_get(i)) as u64;
+        } else if str_eq(arg, "--screenshot") && i + 1 < argc {
+            i += 1;
+            app.world.window.set_screenshot(args_get(i));
+        } else if str_eq(arg, "--inspector") {
+            app.world.show_inspector = true;
+        } else if str_eq(arg, "--wireframe") {
+            app.world.show_wireframe = true;
+        } else if str_eq(arg, "--gizmos") {
+            app.world.gizmos.enabled = true;
+        } else if str_eq(arg, "--dump-scene") && i + 1 < argc {
+            i += 1;
+            let mut ds = String.new();
+            ds.push_str(args_get(i));
+            app.world.dump_scene_path = ds;
+        }
+        i += 1;
+    }
+
+    app.add_system(bevy.schedule.stage_startup(), 0, sys_id_setup());
+    app.add_system(bevy.schedule.stage_update(), 10, sys_id_camera_controls());
+    app.add_system(bevy.schedule.stage_update(), 20, sys_id_keep_ball_alive());
+    app.add_system(bevy.schedule.stage_post_update(), 25, sys_id_gizmos());
+    app.add_system(bevy.schedule.stage_update(), 95, sys_id_update_hud());
+
+    if app.world.window.headless {
+        // Deterministic 60Hz virtual clock for reproducible headless screenshots/tests
+        with LocalVirtualClock { current_ns: 1000000000, step_ns: 16666667 } handle {
+            with LocalConsoleLogger { count: 0 } handle {
+                with ShowcaseSystems {} handle {
+                    app.run();
+                };
+            };
+        };
+    } else {
+        with LocalRealClock {} handle {
+            with LocalConsoleLogger { count: 0 } handle {
+                with ShowcaseSystems {} handle {
+                    app.run();
+                };
+            };
+        };
+    }
+
+    0
+}

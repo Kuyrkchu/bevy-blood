@@ -1,0 +1,947 @@
+// bevy_render — Pure Blood Framebuffer, 3D PBR-lite Rasterizer (z-buffer,
+// backface culling, Blinn-Phong + hemisphere ambient + directional + point lights,
+// procedural checker shading, soft ground shadows, distance fog, 3D grid),
+// 2D Sprite Renderer, Particle Renderer, UI Renderer, and 5x7 Bitmap Font.
+
+pub struct Framebuffer {
+    pub width: i32,
+    pub height: i32,
+    pub pixels: *mut u8,
+    pub depth: *mut u8,
+    pub count: u64,
+}
+
+impl Framebuffer {
+    pub fn new(width: i32, height: i32) -> Framebuffer {
+        let count = (width as u64) * (height as u64);
+        let px = bevy.ffi.alloc_bytes(count * 4);
+        let dp = bevy.ffi.alloc_bytes(count * 4);
+        Framebuffer {
+            width: width,
+            height: height,
+            pixels: px,
+            depth: dp,
+            count: count,
+        }
+    }
+
+    pub fn free(self: &mut Framebuffer) {
+        bevy.ffi.free_bytes(self.pixels);
+        bevy.ffi.free_bytes(self.depth);
+        self.count = 0;
+    }
+
+    pub fn clear(self: &mut Framebuffer, cc: &bevy.window.ClearColor) {
+        bevy.ffi.clear_f32(self.depth, self.count, 100000.0);
+        if !cc.use_gradient {
+            bevy.ffi.clear_u32(self.pixels, self.count, cc.top.to_argb_u32());
+            return;
+        }
+        let w = self.width;
+        let h = self.height;
+        let mut y: i32 = 0;
+        while y < h {
+            let t = (y as f32) / ((h - 1) as f32);
+            // Smooth atmospheric sky gradient with subtle horizon lift
+            let te = t * t * (3.0 - 2.0 * t);
+            let col = cc.top.lerp(&cc.bottom, te);
+            let packed = col.to_argb_u32();
+            bevy.ffi.fill_span_u32(self.pixels, (y as u64) * (w as u64), w as u64, packed);
+            y += 1;
+        }
+    }
+
+    pub fn put_pixel(self: &mut Framebuffer, x: i32, y: i32, col: u32) {
+        if x >= 0 && x < self.width && y >= 0 && y < self.height {
+            let idx = (y as u64) * (self.width as u64) + (x as u64);
+            bevy.ffi.write_u32(self.pixels, idx, col);
+        }
+    }
+
+    pub fn blend_pixel(self: &mut Framebuffer, x: i32, y: i32, col: u32, alpha: f32) {
+        if x < 0 || x >= self.width || y < 0 || y >= self.height { return; }
+        let a = bevy.math.clamp_f32(alpha, 0.0, 1.0);
+        if a <= 0.005 { return; }
+        if a >= 0.995 {
+            let idx = (y as u64) * (self.width as u64) + (x as u64);
+            bevy.ffi.write_u32(self.pixels, idx, col);
+            return;
+        }
+        let idx = (y as u64) * (self.width as u64) + (x as u64);
+        let dst = bevy.ffi.read_u32(self.pixels, idx);
+        let dr = ((dst >> 16) & 255) as f32;
+        let dg = ((dst >> 8) & 255) as f32;
+        let db = (dst & 255) as f32;
+        let sr = ((col >> 16) & 255) as f32;
+        let sg = ((col >> 8) & 255) as f32;
+        let sb = (col & 255) as f32;
+        let rr = (dr + (sr - dr) * a) as u32;
+        let gg = (dg + (sg - dg) * a) as u32;
+        let bb = (db + (sb - db) * a) as u32;
+        bevy.ffi.write_u32(self.pixels, idx, (255 << 24) | (rr << 16) | (gg << 8) | bb);
+    }
+
+    pub fn fill_rect_alpha(self: &mut Framebuffer, x0: i32, y0: i32, w: i32, h: i32, c: &bevy.math.Color) {
+        let sx = bevy.math.max_i32(0, x0);
+        let sy = bevy.math.max_i32(0, y0);
+        let ex = bevy.math.min_i32(self.width, x0 + w);
+        let ey = bevy.math.min_i32(self.height, y0 + h);
+        let packed = c.to_argb_u32();
+        let mut y = sy;
+        while y < ey {
+            let mut x = sx;
+            while x < ex {
+                self.blend_pixel(x, y, packed, c.a);
+                x += 1;
+            }
+            y += 1;
+        }
+    }
+
+    pub fn stroke_rect(self: &mut Framebuffer, x0: i32, y0: i32, w: i32, h: i32, c: &bevy.math.Color) {
+        let packed = c.to_argb_u32();
+        let mut x = x0;
+        while x < x0 + w {
+            self.blend_pixel(x, y0, packed, c.a);
+            self.blend_pixel(x, y0 + h - 1, packed, c.a);
+            x += 1;
+        }
+        let mut y = y0;
+        while y < y0 + h {
+            self.blend_pixel(x0, y, packed, c.a);
+            self.blend_pixel(x0 + w - 1, y, packed, c.a);
+            y += 1;
+        }
+    }
+
+    pub fn fill_circle_alpha(self: &mut Framebuffer, cx: i32, cy: i32, radius: i32, c: &bevy.math.Color) {
+        let r2 = radius * radius;
+        let sy = bevy.math.max_i32(0, cy - radius);
+        let ey = bevy.math.min_i32(self.height - 1, cy + radius);
+        let sx = bevy.math.max_i32(0, cx - radius);
+        let ex = bevy.math.min_i32(self.width - 1, cx + radius);
+        let packed = c.to_argb_u32();
+        let mut y = sy;
+        while y <= ey {
+            let dy = y - cy;
+            let mut x = sx;
+            while x <= ex {
+                let dx = x - cx;
+                if dx * dx + dy * dy <= r2 {
+                    self.blend_pixel(x, y, packed, c.a);
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+    }
+
+    pub fn draw_line_2d(self: &mut Framebuffer, x0_in: i32, y0_in: i32, x1: i32, y1: i32, col: u32, alpha: f32) {
+        let mut x0 = x0_in;
+        let mut y0 = y0_in;
+        let dx = if x1 > x0 { x1 - x0 } else { x0 - x1 };
+        let dy = if y1 > y0 { -(y1 - y0) } else { -(y0 - y1) };
+        let sx = if x0 < x1 { 1 } else { -1 };
+        let sy = if y0 < y1 { 1 } else { -1 };
+        let mut err = dx + dy;
+        let mut steps: i32 = 0;
+        while steps < 2000 {
+            self.blend_pixel(x0, y0, col, alpha);
+            if x0 == x1 && y0 == y1 { break; }
+            let e2 = err * 2;
+            if e2 >= dy {
+                err += dy;
+                x0 += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y0 += sy;
+            }
+            steps += 1;
+        }
+    }
+
+    pub fn save_ppm(self: &Framebuffer, path: &str) -> i32 {
+        bevy.ffi.write_ppm_str(path, self.pixels, self.width, self.height)
+    }
+
+    pub fn present(self: &Framebuffer) {
+        bevy.ffi.window_present(self.pixels, self.width, self.height);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5x7 Crisp Bitmap Font (uppercase A-Z, digits 0-9, punctuation)
+// Each row is encoded as a 5-bit mask stored in 7 integers (packed in u32: 5 bits/row).
+// ---------------------------------------------------------------------------
+
+fn glyph_bits(ch: u8) -> u64 {
+    // 7 rows * 5 bits = 35 bits packed in u64 (row 0 in bits 30..34, row 6 in bits 0..4)
+    let c = if ch >= 97 && ch <= 122 { ch - 32 } else { ch };
+    // A-Z
+    if c == 65 { return pack_g(14, 17, 17, 31, 17, 17, 17); } // A
+    if c == 66 { return pack_g(30, 17, 17, 30, 17, 17, 30); } // B
+    if c == 67 { return pack_g(14, 17, 16, 16, 16, 17, 14); } // C
+    if c == 68 { return pack_g(28, 18, 17, 17, 17, 18, 28); } // D
+    if c == 69 { return pack_g(31, 16, 16, 30, 16, 16, 31); } // E
+    if c == 70 { return pack_g(31, 16, 16, 30, 16, 16, 16); } // F
+    if c == 71 { return pack_g(14, 17, 16, 23, 17, 17, 15); } // G
+    if c == 72 { return pack_g(17, 17, 17, 31, 17, 17, 17); } // H
+    if c == 73 { return pack_g(14, 4, 4, 4, 4, 4, 14); }       // I
+    if c == 74 { return pack_g(7, 2, 2, 2, 2, 18, 12); }        // J
+    if c == 75 { return pack_g(17, 18, 20, 24, 20, 18, 17); } // K
+    if c == 76 { return pack_g(16, 16, 16, 16, 16, 16, 31); } // L
+    if c == 77 { return pack_g(17, 27, 21, 21, 17, 17, 17); } // M
+    if c == 78 { return pack_g(17, 25, 21, 19, 17, 17, 17); } // N
+    if c == 79 { return pack_g(14, 17, 17, 17, 17, 17, 14); } // O
+    if c == 80 { return pack_g(30, 17, 17, 30, 16, 16, 16); } // P
+    if c == 81 { return pack_g(14, 17, 17, 17, 21, 18, 13); } // Q
+    if c == 82 { return pack_g(30, 17, 17, 30, 20, 18, 17); } // R
+    if c == 83 { return pack_g(15, 16, 16, 14, 1, 1, 30); }   // S
+    if c == 84 { return pack_g(31, 4, 4, 4, 4, 4, 4); }       // T
+    if c == 85 { return pack_g(17, 17, 17, 17, 17, 17, 14); } // U
+    if c == 86 { return pack_g(17, 17, 17, 17, 17, 10, 4); }  // V
+    if c == 87 { return pack_g(17, 17, 17, 21, 21, 27, 17); } // W
+    if c == 88 { return pack_g(17, 17, 10, 4, 10, 17, 17); }  // X
+    if c == 89 { return pack_g(17, 17, 10, 4, 4, 4, 4); }     // Y
+    if c == 90 { return pack_g(31, 1, 2, 4, 8, 16, 31); }     // Z
+    // 0-9
+    if c == 48 { return pack_g(14, 17, 19, 21, 25, 17, 14); } // 0
+    if c == 49 { return pack_g(4, 12, 4, 4, 4, 4, 14); }       // 1
+    if c == 50 { return pack_g(14, 17, 1, 2, 4, 8, 31); }     // 2
+    if c == 51 { return pack_g(30, 1, 1, 14, 1, 1, 30); }     // 3
+    if c == 52 { return pack_g(2, 6, 10, 18, 31, 2, 2); }     // 4
+    if c == 53 { return pack_g(31, 16, 30, 1, 1, 17, 14); }   // 5
+    if c == 54 { return pack_g(14, 16, 16, 30, 17, 17, 14); } // 6
+    if c == 55 { return pack_g(31, 1, 2, 4, 8, 8, 8); }       // 7
+    if c == 56 { return pack_g(14, 17, 17, 14, 17, 17, 14); } // 8
+    if c == 57 { return pack_g(14, 17, 17, 15, 1, 1, 14); }   // 9
+    // Symbols
+    if c == 58 { return pack_g(0, 4, 4, 0, 4, 4, 0); }        // :
+    if c == 46 { return pack_g(0, 0, 0, 0, 0, 12, 12); }      // .
+    if c == 44 { return pack_g(0, 0, 0, 0, 4, 4, 8); }        // ,
+    if c == 45 { return pack_g(0, 0, 0, 31, 0, 0, 0); }       // -
+    if c == 43 { return pack_g(0, 4, 4, 31, 4, 4, 0); }       // +
+    if c == 47 { return pack_g(0, 1, 2, 4, 8, 16, 0); }       // /
+    if c == 61 { return pack_g(0, 0, 31, 0, 31, 0, 0); }      // =
+    if c == 40 { return pack_g(2, 4, 8, 8, 8, 4, 2); }        // (
+    if c == 41 { return pack_g(8, 4, 2, 2, 2, 4, 8); }        // )
+    if c == 91 { return pack_g(14, 8, 8, 8, 8, 8, 14); }      // [
+    if c == 93 { return pack_g(14, 2, 2, 2, 2, 2, 14); }      // ]
+    if c == 33 { return pack_g(4, 4, 4, 4, 4, 0, 4); }        // !
+    if c == 37 { return pack_g(25, 26, 2, 4, 8, 11, 19); }    // %
+    if c == 95 { return pack_g(0, 0, 0, 0, 0, 0, 31); }       // _
+    if c == 124 { return pack_g(4, 4, 4, 4, 4, 4, 4); }       // |
+    if c == 35 { return pack_g(10, 10, 31, 10, 31, 10, 10); } // #
+    0
+}
+
+fn pack_g(r0: u64, r1: u64, r2: u64, r3: u64, r4: u64, r5: u64, r6: u64) -> u64 {
+    (r0 << 30) | (r1 << 25) | (r2 << 20) | (r3 << 15) | (r4 << 10) | (r5 << 5) | r6
+}
+
+pub fn draw_text(fb: &mut Framebuffer, text: &str, x0: i32, y0: i32, scale: i32, color: &bevy.math.Color) {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let sc = if scale < 1 { 1 } else { scale };
+    let packed = color.to_argb_u32();
+    let mut cx = x0;
+    let mut i: usize = 0;
+    while i < n {
+        let bits = glyph_bits(bytes[i]);
+        if bits != 0 {
+            let mut ry: i32 = 0;
+            while ry < 7 {
+                let sh_row: u64 = ((6 - ry) * 5) as u64;
+                let row: u64 = (bits >> sh_row) & 31;
+                let mut rx: i32 = 0;
+                while rx < 5 {
+                    let sh_col: u64 = (4 - rx) as u64;
+                    if ((row >> sh_col) & 1) != 0 {
+                        let mut sy: i32 = 0;
+                        while sy < sc {
+                            let mut sx: i32 = 0;
+                            while sx < sc {
+                                fb.blend_pixel(cx + rx * sc + sx, y0 + ry * sc + sy, packed, color.a);
+                                sx += 1;
+                            }
+                            sy += 1;
+                        }
+                    }
+                    rx += 1;
+                }
+                ry += 1;
+            }
+        }
+        cx += 6 * sc;
+        i += 1;
+    }
+}
+
+pub fn draw_string(fb: &mut Framebuffer, s: &String, x0: i32, y0: i32, scale: i32, color: &bevy.math.Color) {
+    draw_text(fb, s.as_str(), x0, y0, scale, color);
+}
+
+// ---------------------------------------------------------------------------
+// 3D Camera Projection & Triangle Rasterizer
+// ---------------------------------------------------------------------------
+
+struct ActiveLight {
+    dir_to_light: bevy.math.Vec3,
+    color: bevy.math.Color,
+    intensity: f32,
+    ambient: f32,
+}
+
+struct PointLightRec {
+    pos: bevy.math.Vec3,
+    color: bevy.math.Color,
+    intensity: f32,
+    radius: f32,
+}
+
+fn edge_fn(ax: f32, ay: f32, bx: f32, by: f32, px: f32, py: f32) -> f32 {
+    (px - ax) * (by - ay) - (py - ay) * (bx - ax)
+}
+
+fn shade_vertex(
+    world_pos: &bevy.math.Vec3,
+    normal_in: &bevy.math.Vec3,
+    cam_pos: &bevy.math.Vec3,
+    mat: &bevy.asset.Material,
+    base_col: &bevy.math.Color,
+    dir_light: &ActiveLight,
+    plights: &Vec<PointLightRec>,
+    lights_enabled: bool,
+) -> bevy.math.Color {
+    if mat.unlit || !lights_enabled {
+        return bevy.math.Color.rgb(
+            bevy.math.clamp_f32(base_col.r + mat.emissive.r, 0.0, 1.0),
+            bevy.math.clamp_f32(base_col.g + mat.emissive.g, 0.0, 1.0),
+            bevy.math.clamp_f32(base_col.b + mat.emissive.b, 0.0, 1.0),
+        );
+    }
+
+    let n = normal_in.normalize();
+    let view_dir = cam_pos.sub(world_pos).normalize();
+
+    // Hemisphere ambient (cool sky from above, warm slate bounce from below)
+    let hemi = n.y * 0.5 + 0.5;
+    let amb = dir_light.ambient;
+    let mut r = base_col.r * amb * (0.45 + hemi * 0.65);
+    let mut g = base_col.g * amb * (0.50 + hemi * 0.68);
+    let mut b = base_col.b * amb * (0.62 + hemi * 0.72);
+
+    // Directional light (Lambert + Blinn-Phong specular)
+    let ndl = bevy.math.max_f32(0.0, n.dot(&dir_light.dir_to_light));
+    if ndl > 0.0 {
+        let diff = ndl * dir_light.intensity;
+        r += base_col.r * dir_light.color.r * diff;
+        g += base_col.g * dir_light.color.g * diff;
+        b += base_col.b * dir_light.color.b * diff;
+
+        let half_v = dir_light.dir_to_light.add(&view_dir).normalize();
+        let ndh = bevy.math.max_f32(0.0, n.dot(&half_v));
+        if ndh > 0.0 && mat.specular > 0.0 {
+            let spec = bevy.ffi.powf(ndh, mat.shininess) * mat.specular * dir_light.intensity;
+            r += dir_light.color.r * spec;
+            g += dir_light.color.g * spec;
+            b += dir_light.color.b * spec;
+        }
+    }
+
+    // Dynamic point lights
+    let mut pi: usize = 0;
+    while pi < plights.len() {
+        let pl = &plights[pi];
+        let to_l = pl.pos.sub(world_pos);
+        let d2 = to_l.length_sq();
+        let r2 = pl.radius * pl.radius;
+        if d2 < r2 && d2 > 0.0001 {
+            let d = bevy.ffi.sqrtf(d2);
+            let ldir = to_l.scale(1.0 / d);
+            let att = bevy.math.max_f32(0.0, 1.0 - d / pl.radius);
+            let att2 = att * att * pl.intensity;
+            let pndl = bevy.math.max_f32(0.0, n.dot(&ldir));
+            if pndl > 0.0 {
+                r += base_col.r * pl.color.r * pndl * att2;
+                g += base_col.g * pl.color.g * pndl * att2;
+                b += base_col.b * pl.color.b * pndl * att2;
+            }
+            let h2 = ldir.add(&view_dir).normalize();
+            let pndh = bevy.math.max_f32(0.0, n.dot(&h2));
+            if pndh > 0.0 && mat.specular > 0.0 {
+                let ps = bevy.ffi.powf(pndh, mat.shininess) * mat.specular * att2;
+                r += pl.color.r * ps;
+                g += pl.color.g * ps;
+                b += pl.color.b * ps;
+            }
+        }
+        pi += 1;
+    }
+
+    // Subtle Fresnel rim light for crisp 3D silhouette separation against sky
+    let ndv = bevy.math.clamp_f32(n.dot(&view_dir), 0.0, 1.0);
+    let rim_base = 1.0 - ndv;
+    let rim = rim_base * rim_base * rim_base * (0.14 + mat.specular * 0.24);
+    r += rim * (0.55 + base_col.r * 0.45);
+    g += rim * (0.72 + base_col.g * 0.28);
+    b += rim * (0.98);
+
+    r += mat.emissive.r;
+    g += mat.emissive.g;
+    b += mat.emissive.b;
+
+    bevy.math.Color.rgb(
+        bevy.math.clamp_f32(r, 0.0, 1.0),
+        bevy.math.clamp_f32(g, 0.0, 1.0),
+        bevy.math.clamp_f32(b, 0.0, 1.0),
+    )
+}
+
+fn rasterize_triangle_3d(
+    fb: &mut Framebuffer,
+    x0: f32, y0: f32, z0: f32, c0: &bevy.math.Color,
+    x1: f32, y1: f32, z1: f32, c1: &bevy.math.Color,
+    x2: f32, y2: f32, z2: f32, c2: &bevy.math.Color,
+    double_sided: bool,
+) -> bool {
+    let mut area = edge_fn(x0, y0, x1, y1, x2, y2);
+    if area <= 0.0 {
+        if !double_sided || area >= -0.0001 {
+            return false;
+        }
+        // Flip winding by swapping vertex 1 and 2
+        return rasterize_triangle_3d(fb, x0, y0, z0, c0, x2, y2, z2, c2, x1, y1, z1, c1, false);
+    }
+
+    let min_xf = bevy.math.min_f32(x0, bevy.math.min_f32(x1, x2));
+    let max_xf = bevy.math.max_f32(x0, bevy.math.max_f32(x1, x2));
+    let min_yf = bevy.math.min_f32(y0, bevy.math.min_f32(y1, y2));
+    let max_yf = bevy.math.max_f32(y0, bevy.math.max_f32(y1, y2));
+
+    let min_x = bevy.math.max_i32(0, bevy.ffi.floorf(min_xf) as i32);
+    let max_x = bevy.math.min_i32(fb.width - 1, bevy.ffi.ceilf(max_xf) as i32);
+    let min_y = bevy.math.max_i32(0, bevy.ffi.floorf(min_yf) as i32);
+    let max_y = bevy.math.min_i32(fb.height - 1, bevy.ffi.ceilf(max_yf) as i32);
+    if min_x > max_x || min_y > max_y {
+        return false;
+    }
+
+    let inv_area = 1.0 / area;
+    let wf = fb.width as u64;
+    let mut py = min_y;
+    while py <= max_y {
+        let fy = (py as f32) + 0.5;
+        let row_off = (py as u64) * wf;
+        let mut px = min_x;
+        while px <= max_x {
+            let fx = (px as f32) + 0.5;
+            let w0 = edge_fn(x1, y1, x2, y2, fx, fy);
+            if w0 >= 0.0 {
+                let w1 = edge_fn(x2, y2, x0, y0, fx, fy);
+                if w1 >= 0.0 {
+                    let w2 = edge_fn(x0, y0, x1, y1, fx, fy);
+                    if w2 >= 0.0 {
+                        let b0 = w0 * inv_area;
+                        let b1 = w1 * inv_area;
+                        let b2 = w2 * inv_area;
+                        let z = b0 * z0 + b1 * z1 + b2 * z2;
+                        let idx = row_off + (px as u64);
+                        let cur_z = bevy.ffi.read_f32(fb.depth, idx);
+                        if z < cur_z {
+                            bevy.ffi.write_f32(fb.depth, idx, z);
+                            let cr = b0 * c0.r + b1 * c1.r + b2 * c2.r;
+                            let cg = b0 * c0.g + b1 * c1.g + b2 * c2.g;
+                            let cb = b0 * c0.b + b1 * c1.b + b2 * c2.b;
+                            bevy.ffi.write_u32(fb.pixels, idx, bevy.math.Color.pack_rgb(cr, cg, cb));
+                        }
+                    }
+                }
+            }
+            px += 1;
+        }
+        py += 1;
+    }
+    true
+}
+
+fn draw_line_3d_depth(
+    fb: &mut Framebuffer,
+    vp: &bevy.math.Mat4,
+    p0: &bevy.math.Vec3,
+    p1: &bevy.math.Vec3,
+    col: u32,
+    alpha: f32,
+    cam_near: f32,
+) {
+    let c0 = vp.mul_vec4(&bevy.math.Vec4.from_vec3(p0, 1.0));
+    let c1 = vp.mul_vec4(&bevy.math.Vec4.from_vec3(p1, 1.0));
+    if c0.w < cam_near || c1.w < cam_near { return; }
+    let wf = fb.width as f32;
+    let hf = fb.height as f32;
+    let sx0 = (c0.x / c0.w * 0.5 + 0.5) * wf;
+    let sy0 = (1.0 - (c0.y / c0.w * 0.5 + 0.5)) * hf;
+    let sx1 = (c1.x / c1.w * 0.5 + 0.5) * wf;
+    let sy1 = (1.0 - (c1.y / c1.w * 0.5 + 0.5)) * hf;
+    let dx = sx1 - sx0;
+    let dy = sy1 - sy0;
+    let adx = bevy.math.abs_f32(dx);
+    let ady = bevy.math.abs_f32(dy);
+    let steps_f = bevy.math.max_f32(adx, ady);
+    let steps = bevy.math.clamp_i32(steps_f as i32, 1, 900);
+    let mut i: i32 = 0;
+    while i <= steps {
+        let t = (i as f32) / (steps as f32);
+        let px = (sx0 + dx * t) as i32;
+        let py = (sy0 + dy * t) as i32;
+        if px >= 0 && px < fb.width && py >= 0 && py < fb.height {
+            let z = c0.w + (c1.w - c0.w) * t;
+            let idx = (py as u64) * (fb.width as u64) + (px as u64);
+            if z - 0.12 <= bevy.ffi.read_f32(fb.depth, idx) {
+                fb.blend_pixel(px, py, col, alpha);
+            }
+        }
+        i += 1;
+    }
+}
+
+fn draw_line_3d(
+    fb: &mut Framebuffer,
+    vp: &bevy.math.Mat4,
+    p0: &bevy.math.Vec3,
+    p1: &bevy.math.Vec3,
+    col: u32,
+    alpha: f32,
+) {
+    let c0 = vp.mul_vec4(&bevy.math.Vec4.from_vec3(p0, 1.0));
+    let c1 = vp.mul_vec4(&bevy.math.Vec4.from_vec3(p1, 1.0));
+    if c0.w < 0.25 || c1.w < 0.25 { return; }
+    let hw = (fb.width as f32) * 0.5;
+    let hh = (fb.height as f32) * 0.5;
+    let sx0 = (c0.x / c0.w * 0.5 + 0.5) * (fb.width as f32);
+    let sy0 = (1.0 - (c0.y / c0.w * 0.5 + 0.5)) * (fb.height as f32);
+    let sx1 = (c1.x / c1.w * 0.5 + 0.5) * (fb.width as f32);
+    let sy1 = (1.0 - (c1.y / c1.w * 0.5 + 0.5)) * (fb.height as f32);
+    let _ = hw;
+    let _ = hh;
+    fb.draw_line_2d(sx0 as i32, sy0 as i32, sx1 as i32, sy1 as i32, col, alpha);
+}
+
+// ---------------------------------------------------------------------------
+// Full BevyBlood Frame Render Pipeline:
+//   1. Sky/ClearColor
+//   2. 3D Scene (Camera3d + Lights + Meshes + Ground Grid + Shadow Blobs + Particles)
+//   3. 2D Sprites (Camera2d, z-layer sorted)
+//   4. UI Panels + Bitmap Text Labels
+// ---------------------------------------------------------------------------
+
+pub fn render_world(world: &mut bevy.ecs.World, fb: &mut Framebuffer) {
+    world.diagnostics.begin_render_counters();
+    fb.clear(&world.clear_color);
+
+    let n = world.alive.len();
+    let vis_bit = bevy.ecs.comp_visibility();
+    let gt_bit = bevy.ecs.comp_global_transform();
+
+    // 1. Find active Camera3d
+    let cam3_bit = bevy.ecs.comp_camera3d() | gt_bit;
+    let mut has_cam3 = false;
+    let mut cam_pos = bevy.math.Vec3.new(0.0, 5.0, 10.0);
+    let mut cam_target = bevy.math.Vec3.zero();
+    let mut cam_up = bevy.math.Vec3.unit_y();
+    let mut cam_fov: f32 = 55.0;
+    let mut cam_near: f32 = 0.2;
+    let mut cam_far: f32 = 120.0;
+
+    let mut ci: usize = 0;
+    while ci < n {
+        if world.alive[ci] && (world.masks[ci] & cam3_bit) == cam3_bit && world.camera3ds[ci].active {
+            has_cam3 = true;
+            cam_pos = world.global_transforms[ci].translation();
+            cam_target = bevy.math.Vec3.new(
+                world.camera3ds[ci].target.x,
+                world.camera3ds[ci].target.y,
+                world.camera3ds[ci].target.z,
+            );
+            cam_up = bevy.math.Vec3.new(
+                world.camera3ds[ci].up.x,
+                world.camera3ds[ci].up.y,
+                world.camera3ds[ci].up.z,
+            );
+            cam_fov = world.camera3ds[ci].fov_y_deg;
+            cam_near = world.camera3ds[ci].near;
+            cam_far = world.camera3ds[ci].far;
+            break;
+        }
+        ci += 1;
+    }
+
+    if has_cam3 {
+        let aspect = (fb.width as f32) / (fb.height as f32);
+        let view = bevy.math.Mat4.look_at_rh(&cam_pos, &cam_target, &cam_up);
+        let proj = bevy.math.Mat4.perspective_rh(bevy.math.deg_to_rad(cam_fov), aspect, cam_near, cam_far);
+        let vp = proj.mul(&view);
+
+        // Gather directional light
+        let mut dir_light = ActiveLight {
+            dir_to_light: bevy.math.Vec3.new(0.45, 0.85, 0.35).normalize(),
+            color: bevy.math.Color.rgb(1.0, 0.96, 0.90),
+            intensity: 0.95,
+            ambient: 0.30,
+        };
+        let dl_bit = bevy.ecs.comp_dir_light();
+        let mut dli: usize = 0;
+        while dli < n {
+            if world.alive[dli] && (world.masks[dli] & dl_bit) == dl_bit {
+                let l = &world.dir_lights[dli];
+                dir_light = ActiveLight {
+                    dir_to_light: l.direction.neg().normalize(),
+                    color: bevy.math.Color.rgb(l.color.r, l.color.g, l.color.b),
+                    intensity: l.intensity,
+                    ambient: l.ambient,
+                };
+                break;
+            }
+            dli += 1;
+        }
+
+        // Gather point lights
+        let mut plights: Vec<PointLightRec> = Vec.new();
+        let pl_bit = bevy.ecs.comp_point_light() | gt_bit;
+        let mut pli: usize = 0;
+        while pli < n {
+            if world.alive[pli] && (world.masks[pli] & pl_bit) == pl_bit {
+                let lp = world.global_transforms[pli].translation();
+                let l = &world.point_lights[pli];
+                plights.push(PointLightRec {
+                    pos: lp,
+                    color: bevy.math.Color.rgb(l.color.r, l.color.g, l.color.b),
+                    intensity: l.intensity,
+                    radius: l.radius,
+                });
+            }
+            pli += 1;
+        }
+
+        // Render all Mesh3d entities
+        let mesh_bit = bevy.ecs.comp_mesh3d() | gt_bit;
+        let fog_col = &world.clear_color.fog;
+        let wf = fb.width as f32;
+        let hf = fb.height as f32;
+
+        let mut ei: usize = 0;
+        while ei < n {
+            if world.alive[ei] && (world.masks[ei] & mesh_bit) == mesh_bit {
+                let visible = if (world.masks[ei] & vis_bit) == vis_bit {
+                    world.visibilities[ei].visible
+                } else {
+                    true
+                };
+                if visible {
+                    let mh = &world.meshes[ei].mesh;
+                    let math_ = &world.meshes[ei].material;
+                    if world.assets.has_mesh(mh) && world.assets.has_material(math_) {
+                        let model = &world.global_transforms[ei].matrix;
+                        let mesh = &world.assets.meshes[mh.index as usize];
+                        let mat = &world.assets.materials[math_.index as usize];
+                        let tri_count = mesh.tri_count();
+                        world.diagnostics.draw_calls += 1;
+
+                        let mut ti: usize = 0;
+                        while ti < tri_count {
+                            world.diagnostics.triangles_submitted += 1;
+                            let i0 = mesh.indices[ti * 3 + 0] as usize;
+                            let i1 = mesh.indices[ti * 3 + 1] as usize;
+                            let i2 = mesh.indices[ti * 3 + 2] as usize;
+
+                            let wp0 = model.transform_point(&mesh.positions[i0]);
+                            let wp1 = model.transform_point(&mesh.positions[i1]);
+                            let wp2 = model.transform_point(&mesh.positions[i2]);
+
+                            let c0 = vp.mul_vec4(&bevy.math.Vec4.from_vec3(&wp0, 1.0));
+                            let c1 = vp.mul_vec4(&bevy.math.Vec4.from_vec3(&wp1, 1.0));
+                            let c2 = vp.mul_vec4(&bevy.math.Vec4.from_vec3(&wp2, 1.0));
+
+                            if c0.w > cam_near && c1.w > cam_near && c2.w > cam_near {
+                                let sx0 = (c0.x / c0.w * 0.5 + 0.5) * wf;
+                                let sy0 = (1.0 - (c0.y / c0.w * 0.5 + 0.5)) * hf;
+                                let sx1 = (c1.x / c1.w * 0.5 + 0.5) * wf;
+                                let sy1 = (1.0 - (c1.y / c1.w * 0.5 + 0.5)) * hf;
+                                let sx2 = (c2.x / c2.w * 0.5 + 0.5) * wf;
+                                let sy2 = (1.0 - (c2.y / c2.w * 0.5 + 0.5)) * hf;
+
+                                // Quick screen-space reject & backface cull check
+                                let area = edge_fn(sx0, sy0, sx1, sy1, sx2, sy2);
+                                if area > 0.0 || (mat.double_sided && area < -0.001) {
+                                    let wn0 = model.transform_vector(&mesh.normals[i0]).normalize();
+                                    let wn1 = model.transform_vector(&mesh.normals[i1]).normalize();
+                                    let wn2 = model.transform_vector(&mesh.normals[i2]).normalize();
+
+                                    // Compute base color (supports procedural checkerboard material!)
+                                    let base = if mat.checker {
+                                        let cx = (wp0.x + wp1.x + wp2.x) * 0.333333 * mat.checker_scale;
+                                        let cz = (wp0.z + wp1.z + wp2.z) * 0.333333 * mat.checker_scale;
+                                        let ix = bevy.ffi.floorf(cx) as i32;
+                                        let iz = bevy.ffi.floorf(cz) as i32;
+                                        if ((ix + iz) & 1) == 0 {
+                                            bevy.math.Color.rgb(mat.base_color.r, mat.base_color.g, mat.base_color.b)
+                                        } else {
+                                            bevy.math.Color.rgb(mat.checker_color.r, mat.checker_color.g, mat.checker_color.b)
+                                        }
+                                    } else {
+                                        bevy.math.Color.rgb(mat.base_color.r, mat.base_color.g, mat.base_color.b)
+                                    };
+
+                                    let mut sc0 = shade_vertex(&wp0, &wn0, &cam_pos, mat, &base, &dir_light, &plights, world.lights_enabled);
+                                    let mut sc1 = shade_vertex(&wp1, &wn1, &cam_pos, mat, &base, &dir_light, &plights, world.lights_enabled);
+                                    let mut sc2 = shade_vertex(&wp2, &wn2, &cam_pos, mat, &base, &dir_light, &plights, world.lights_enabled);
+
+                                    // Distance fog (matches Bevy's FogSettings linear falloff)
+                                    let f0 = bevy.math.clamp_f32((c0.w - 14.0) / 36.0, 0.0, 0.85);
+                                    let f1 = bevy.math.clamp_f32((c1.w - 14.0) / 36.0, 0.0, 0.85);
+                                    let f2 = bevy.math.clamp_f32((c2.w - 14.0) / 36.0, 0.0, 0.85);
+                                    sc0 = sc0.lerp(fog_col, f0);
+                                    sc1 = sc1.lerp(fog_col, f1);
+                                    sc2 = sc2.lerp(fog_col, f2);
+
+                                    if rasterize_triangle_3d(fb, sx0, sy0, c0.w, &sc0, sx1, sy1, c1.w, &sc1, sx2, sy2, c2.w, &sc2, mat.double_sided) {
+                                        world.diagnostics.triangles_drawn += 1;
+                                        if world.show_wireframe {
+                                            let wc = 0xFF6EF2FF;
+                                            fb.draw_line_2d(sx0 as i32, sy0 as i32, sx1 as i32, sy1 as i32, wc, 0.42);
+                                            fb.draw_line_2d(sx1 as i32, sy1 as i32, sx2 as i32, sy2 as i32, wc, 0.42);
+                                            fb.draw_line_2d(sx2 as i32, sy2 as i32, sx0 as i32, sy0 as i32, wc, 0.42);
+                                        }
+                                    } else {
+                                        world.diagnostics.triangles_culled += 1;
+                                    }
+                                } else {
+                                    world.diagnostics.triangles_culled += 1;
+                                }
+                            } else {
+                                world.diagnostics.triangles_culled += 1;
+                            }
+                            ti += 1;
+                        }
+                    }
+                }
+            }
+            ei += 1;
+        }
+
+        // Subtle depth-tested 3D ground coordinate grid & axes (rendered after floor)
+        if world.show_grid {
+            let grid_col = bevy.math.Color.from_hex(0x527AB8).to_argb_u32();
+            let axis_x = bevy.math.Color.from_hex(0xE05263).to_argb_u32();
+            let axis_z = bevy.math.Color.from_hex(0x4EA1F3).to_argb_u32();
+            let mut g: i32 = -8;
+            while g <= 8 {
+                let fg = g as f32;
+                let a = bevy.math.Vec3.new(fg, world.ground_y + 0.03, -8.0);
+                let b = bevy.math.Vec3.new(fg, world.ground_y + 0.03, 8.0);
+                let c = bevy.math.Vec3.new(-8.0, world.ground_y + 0.03, fg);
+                let d = bevy.math.Vec3.new(8.0, world.ground_y + 0.03, fg);
+                if g == 0 {
+                    draw_line_3d_depth(fb, &vp, &a, &b, axis_z, 0.70, cam_near);
+                    draw_line_3d_depth(fb, &vp, &c, &d, axis_x, 0.70, cam_near);
+                } else if (g % 2) == 0 {
+                    draw_line_3d_depth(fb, &vp, &a, &b, grid_col, 0.24, cam_near);
+                    draw_line_3d_depth(fb, &vp, &c, &d, grid_col, 0.24, cam_near);
+                }
+                g += 1;
+            }
+        }
+
+        // Soft ground contact shadows under cast_shadow meshes
+        if world.show_shadows {
+        let mut sh_i: usize = 0;
+        while sh_i < n {
+            if world.alive[sh_i] && (world.masks[sh_i] & mesh_bit) == mesh_bit && world.meshes[sh_i].cast_shadow {
+                let wp = world.global_transforms[sh_i].translation();
+                let height_above = wp.y - world.ground_y;
+                if height_above > 0.05 && height_above < 8.0 {
+                    let shadow_pos = bevy.math.Vec3.new(wp.x, world.ground_y + 0.04, wp.z);
+                    let sc = vp.mul_vec4(&bevy.math.Vec4.from_vec3(&shadow_pos, 1.0));
+                    if sc.w > cam_near {
+                        let sx = ((sc.x / sc.w * 0.5 + 0.5) * wf) as i32;
+                        let sy = ((1.0 - (sc.y / sc.w * 0.5 + 0.5)) * hf) as i32;
+                        let rad_x = bevy.math.clamp_i32(((220.0 * (1.0 - height_above * 0.06)) / sc.w) as i32, 4, 28);
+                        let rad_y = bevy.math.max_i32(2, rad_x / 2);
+                        let fade = bevy.math.clamp_f32(0.36 - height_above * 0.04, 0.08, 0.36);
+                        let mut dy: i32 = -rad_y;
+                        while dy <= rad_y {
+                            let mut dx: i32 = -rad_x;
+                            while dx <= rad_x {
+                                let nx = (dx as f32) / (rad_x as f32);
+                                let ny = (dy as f32) / (rad_y as f32);
+                                let dist2 = nx * nx + ny * ny;
+                                if dist2 < 1.0 {
+                                    let px = sx + dx;
+                                    let py = sy + dy;
+                                    if px >= 0 && px < fb.width && py >= 0 && py < fb.height {
+                                        let idx = (py as u64) * (fb.width as u64) + (px as u64);
+                                        if sc.w - 0.12 <= bevy.ffi.read_f32(fb.depth, idx) {
+                                            fb.blend_pixel(px, py, 0xFF05080F, fade * (1.0 - dist2));
+                                        }
+                                    }
+                                }
+                                dx += 1;
+                            }
+                            dy += 1;
+                        }
+                    }
+                }
+            }
+            sh_i += 1;
+        }
+        }
+
+        // Immediate-mode 3D Debug Gizmos (axes, bounding spheres, AABBs, velocity arrows)
+        if world.gizmos.enabled {
+            let mut gi: usize = 0;
+            while gi < world.gizmos.lines.len() {
+                let gl = &world.gizmos.lines[gi];
+                draw_line_3d_depth(fb, &vp, &gl.a, &gl.b, gl.color, gl.alpha, cam_near);
+                gi += 1;
+            }
+        }
+
+        // Render 3D Particles as depth-tested glowing billboards
+        let pbit = bevy.ecs.comp_particle() | gt_bit;
+        let mut pti: usize = 0;
+        while pti < n {
+            if world.alive[pti] && (world.masks[pti] & pbit) == pbit && !world.particles[pti].is_2d {
+                let wp = world.global_transforms[pti].translation();
+                let cp = vp.mul_vec4(&bevy.math.Vec4.from_vec3(&wp, 1.0));
+                if cp.w > cam_near {
+                    let sx = ((cp.x / cp.w * 0.5 + 0.5) * wf) as i32;
+                    let sy = ((1.0 - (cp.y / cp.w * 0.5 + 0.5)) * hf) as i32;
+                    let t = bevy.math.clamp_f32(world.particles[pti].age / world.particles[pti].max_age, 0.0, 1.0);
+                    let col = world.particles[pti].color.lerp(&world.particles[pti].end_color, t);
+                    let rad = bevy.math.clamp_i32(((world.particles[pti].size * 180.0) / cp.w) as i32, 1, 8);
+                    let packed = col.to_argb_u32();
+                    let mut dy: i32 = -rad;
+                    while dy <= rad {
+                        let mut dx: i32 = -rad;
+                        while dx <= rad {
+                            if dx * dx + dy * dy <= rad * rad {
+                                let px = sx + dx;
+                                let py = sy + dy;
+                                if px >= 0 && px < fb.width && py >= 0 && py < fb.height {
+                                    let idx = (py as u64) * (fb.width as u64) + (px as u64);
+                                    if cp.w < bevy.ffi.read_f32(fb.depth, idx) {
+                                        fb.blend_pixel(px, py, packed, col.a);
+                                    }
+                                }
+                            }
+                            dx += 1;
+                        }
+                        dy += 1;
+                    }
+                }
+            }
+            pti += 1;
+        }
+    }
+
+    // 2. Render 2D Sprites (layer-sorted, supports rects & circles & borders)
+    let sbit = bevy.ecs.comp_sprite() | bevy.ecs.comp_transform();
+    let mut s_indices: Vec<usize> = Vec.new();
+    let mut si: usize = 0;
+    while si < n {
+        if world.alive[si] && (world.masks[si] & sbit) == sbit {
+            let visible = if (world.masks[si] & vis_bit) == vis_bit {
+                world.visibilities[si].visible
+            } else {
+                true
+            };
+            if visible {
+                s_indices.push(si);
+            }
+        }
+        si += 1;
+    }
+    // Simple insertion sort by layer
+    let mut sa: usize = 1;
+    while sa < s_indices.len() {
+        let key = s_indices[sa];
+        let key_layer = world.sprites[key].layer;
+        let mut sb = sa;
+        while sb > 0 && world.sprites[s_indices[sb - 1]].layer > key_layer {
+            s_indices[sb] = s_indices[sb - 1];
+            sb -= 1;
+        }
+        s_indices[sb] = key;
+        sa += 1;
+    }
+    let mut sj: usize = 0;
+    while sj < s_indices.len() {
+        let idx = s_indices[sj];
+        let sp = &world.sprites[idx];
+        let pos = &world.transforms[idx].translation;
+        if sp.is_circle {
+            let r = (sp.size.x * 0.5) as i32;
+            fb.fill_circle_alpha(pos.x as i32, pos.y as i32, r, &sp.color);
+        } else {
+            let x0 = (pos.x - sp.size.x * 0.5) as i32;
+            let y0 = (pos.y - sp.size.y * 0.5) as i32;
+            let w = sp.size.x as i32;
+            let h = sp.size.y as i32;
+            fb.fill_rect_alpha(x0, y0, w, h, &sp.color);
+            if sp.has_border {
+                fb.stroke_rect(x0, y0, w, h, &sp.border_color);
+            }
+        }
+        world.diagnostics.sprites_drawn += 1;
+        sj += 1;
+    }
+
+    // Render 2D Particles
+    let pbit2 = bevy.ecs.comp_particle() | bevy.ecs.comp_transform();
+    let mut p2i: usize = 0;
+    while p2i < n {
+        if world.alive[p2i] && (world.masks[p2i] & pbit2) == pbit2 && world.particles[p2i].is_2d {
+            let pos = &world.transforms[p2i].translation;
+            let t = bevy.math.clamp_f32(world.particles[p2i].age / world.particles[p2i].max_age, 0.0, 1.0);
+            let col = world.particles[p2i].color.lerp(&world.particles[p2i].end_color, t);
+            let r = bevy.math.max_i32(1, world.particles[p2i].size as i32);
+            fb.fill_circle_alpha(pos.x as i32, pos.y as i32, r, &col);
+        }
+        p2i += 1;
+    }
+
+    // 3. Render UI Rects (HUD Panels)
+    let ubit = bevy.ecs.comp_ui_rect();
+    let mut ui: usize = 0;
+    while ui < n {
+        if world.alive[ui] && (world.masks[ui] & ubit) == ubit {
+            let ur = &world.ui_rects[ui];
+            let x0 = ur.rect.x as i32;
+            let y0 = ur.rect.y as i32;
+            let w = ur.rect.w as i32;
+            let h = ur.rect.h as i32;
+            fb.fill_rect_alpha(x0, y0, w, h, &ur.fill);
+            if ur.has_border {
+                fb.stroke_rect(x0, y0, w, h, &ur.border);
+            }
+        }
+        ui += 1;
+    }
+
+    // 4. Render Bitmap Text Labels
+    let tbit = bevy.ecs.comp_text();
+    let mut tx: usize = 0;
+    while tx < n {
+        if world.alive[tx] && (world.masks[tx] & tbit) == tbit {
+            let tl = &world.texts[tx];
+            draw_string(fb, &tl.text, tl.x, tl.y, tl.scale, &tl.color);
+        }
+        tx += 1;
+    }
+
+    // 5. Built-in Live ECS Scene Inspector & Per-Stage Profiler Overlay
+    if world.show_inspector {
+        bevy.inspector.draw_inspector_overlay(&*world, fb);
+    }
+}

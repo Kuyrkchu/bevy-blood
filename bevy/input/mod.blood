@@ -1,0 +1,147 @@
+// bevy_input — ButtonInput (pressed, just_pressed, just_released) & MouseInput.
+
+pub fn key_w() -> i32 { 0 }
+pub fn key_a() -> i32 { 1 }
+pub fn key_s() -> i32 { 2 }
+pub fn key_d() -> i32 { 3 }
+pub fn key_up() -> i32 { 4 }
+pub fn key_down() -> i32 { 5 }
+pub fn key_left() -> i32 { 6 }
+pub fn key_right() -> i32 { 7 }
+pub fn key_space() -> i32 { 8 }
+pub fn key_q() -> i32 { 9 }
+pub fn key_e() -> i32 { 10 }
+pub fn key_p() -> i32 { 11 }
+pub fn key_r() -> i32 { 12 }
+pub fn key_enter() -> i32 { 13 }
+pub fn key_escape() -> i32 { 14 }
+pub fn key_shift() -> i32 { 15 }
+pub fn key_g() -> i32 { 16 }
+pub fn key_l() -> i32 { 17 }
+pub fn key_1() -> i32 { 18 }
+pub fn key_2() -> i32 { 19 }
+pub fn key_3() -> i32 { 20 }
+pub fn key_i() -> i32 { 21 }
+pub fn key_v() -> i32 { 22 }
+pub fn key_z() -> i32 { 23 }
+pub fn key_n() -> i32 { 24 }
+pub fn key_k() -> i32 { 25 }
+pub fn key_h() -> i32 { 26 }
+pub fn key_count() -> usize { 28 }
+
+pub struct Input {
+    pub current: Vec<bool>,
+    pub prev: Vec<bool>,
+    pub mouse_x: f32,
+    pub mouse_y: f32,
+    pub mouse_dx: f32,
+    pub mouse_dy: f32,
+    pub mouse_buttons: u32,
+    pub prev_mouse_buttons: u32,
+    pub quit_requested: bool,
+}
+
+impl Input {
+    pub fn new() -> Input {
+        let mut cur: Vec<bool> = Vec.new();
+        let mut prv: Vec<bool> = Vec.new();
+        let mut i: usize = 0;
+        while i < key_count() {
+            cur.push(false);
+            prv.push(false);
+            i += 1;
+        }
+        Input {
+            current: cur,
+            prev: prv,
+            mouse_x: 0.0,
+            mouse_y: 0.0,
+            mouse_dx: 0.0,
+            mouse_dy: 0.0,
+            mouse_buttons: 0,
+            prev_mouse_buttons: 0,
+            quit_requested: false,
+        }
+    }
+
+    pub fn begin_frame(self: &mut Input) {
+        let mut i: usize = 0;
+        while i < key_count() {
+            self.prev[i] = self.current[i];
+            i += 1;
+        }
+        self.prev_mouse_buttons = self.mouse_buttons;
+        self.mouse_dx = 0.0;
+        self.mouse_dy = 0.0;
+    }
+
+    pub fn poll_platform(self: &mut Input) {
+        self.begin_frame();
+        if !bevy.ffi.window_poll() {
+            self.quit_requested = true;
+        }
+        let mut i: i32 = 0;
+        while (i as usize) < key_count() {
+            self.current[i as usize] = bevy.ffi.key_down(i);
+            i += 1;
+        }
+        let nx = bevy.ffi.mouse_x();
+        let ny = bevy.ffi.mouse_y();
+        self.mouse_dx = nx - self.mouse_x;
+        self.mouse_dy = ny - self.mouse_y;
+        self.mouse_x = nx;
+        self.mouse_y = ny;
+        self.mouse_buttons = bevy.ffi.mouse_buttons();
+    }
+
+    pub fn set_key(self: &mut Input, key: i32, down: bool) {
+        if key >= 0 && (key as usize) < key_count() {
+            self.current[key as usize] = down;
+        }
+    }
+
+    pub fn pressed(self: &Input, key: i32) -> bool {
+        if key >= 0 && (key as usize) < key_count() {
+            self.current[key as usize]
+        } else {
+            false
+        }
+    }
+
+    pub fn just_pressed(self: &Input, key: i32) -> bool {
+        if key >= 0 && (key as usize) < key_count() {
+            self.current[key as usize] && !self.prev[key as usize]
+        } else {
+            false
+        }
+    }
+
+    pub fn just_released(self: &Input, key: i32) -> bool {
+        if key >= 0 && (key as usize) < key_count() {
+            !self.current[key as usize] && self.prev[key as usize]
+        } else {
+            false
+        }
+    }
+
+    pub fn pack_keys_u32(self: &Input) -> u32 {
+        let mut mask: u32 = 0;
+        let mut i: usize = 0;
+        while i < key_count() {
+            if self.current[i] {
+                mask = mask | ((1 as u32) << (i as u32));
+            }
+            i += 1;
+        }
+        mask
+    }
+
+    pub fn apply_keys_u32(self: &mut Input, mask: u32) {
+        self.begin_frame();
+        let mut i: usize = 0;
+        while i < key_count() {
+            self.current[i] = ((mask >> (i as u32)) & 1) != 0;
+            i += 1;
+        }
+    }
+}

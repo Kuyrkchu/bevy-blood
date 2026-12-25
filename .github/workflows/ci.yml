@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout BevyBlood
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies (SDL3/LLVM 18/GCC)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc llvm-18 clang-18 pkg-config python3 git libsdl3-dev || \
+          sudo apt-get install -y --no-install-recommends \
+            gcc llvm-18 clang-18 pkg-config python3 git cmake ninja-build
+
+      - name: Fetch pinned Blood bootstrap compiler
+        run: |
+          git clone --depth 1 https://github.com/jkindrix/blood.git /tmp/blood-upstream
+          chmod +x /tmp/blood-upstream/bootstrap/seed
+
+      - name: Build engine examples and run tests
+        if: ${{ hashFiles('/usr/include/SDL3/SDL.h') != '' }}
+        env:
+          BLOOD_SEED: /tmp/blood-upstream/bootstrap/seed
+          BLOOD_RUNTIME: /tmp/blood-upstream/bootstrap/libblood_runtime_blood.a
+        run: |
+          ./build.sh all
+          ./build.sh tests
+          ./build/bin/showcase_3d --headless --frames 30 --inspector --gizmos --dump-scene /tmp/scene.json
+          python3 -c 'import json; d = json.load(open("/tmp/scene.json")); assert d["engine"] == "BevyBlood" and d["archetype_count"] > 0 and d["effect_ops"] > 0; print("CI JSON OK:", d)'
